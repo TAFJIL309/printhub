@@ -183,3 +183,33 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
   }
 }
+
+export async function DELETE(req: Request) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+  try {
+    const id = new URL(req.url).searchParams.get('id');
+    if (!id) return NextResponse.json({ error: 'Order ID required' }, { status: 400 });
+    const db = getAsyncDb(auth.user.workspaceMode);
+    const po = await db
+      .prepare('SELECT id, order_number, sale_id FROM print_orders WHERE id = ? AND business_id = ? LIMIT 1')
+      .get<{ id: string; order_number: string; sale_id: string | null }>(id, auth.user.businessId);
+    if (!po) return NextResponse.json({ error: 'Print order not found' }, { status: 404 });
+    await db.transaction(async () => {
+      await db.prepare('DELETE FROM production_jobs WHERE print_order_id = ?').run(id);
+      await db.prepare('DELETE FROM print_orders WHERE id = ? AND business_id = ?').run(id, auth.user.businessId);
+      await logAudit(db, {
+        businessId: auth.user.businessId,
+        userId: auth.user.userId,
+        userName: auth.user.name,
+        action: 'DELETE_PRINT_ORDER',
+        entityType: 'print_order',
+        entityId: id,
+        details: { orderNumber: po.order_number },
+      });
+    });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
+  }
+}

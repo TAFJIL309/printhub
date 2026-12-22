@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { syncOfflineQueue } from '@/lib/offline-queue';
 import type { Language } from '@/lib/i18n';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -186,14 +187,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     document.addEventListener('visibilitychange', onVisible);
 
+    // Auto-sync any queued offline bills the instant internet returns
+    const onOnline = async () => {
+      try {
+        const res = await syncOfflineQueue();
+        if (res.synced > 0) {
+          toast({
+            title: `${res.synced} Offline Bill(s) Synced!`,
+            description: res.failed > 0 ? `${res.failed} failed — check Offline Queue.` : 'All queued bills saved to database.',
+            tone: 'success',
+          });
+        }
+      } catch {
+        // ignore
+      }
+      refreshSession();
+      checkSwUpdate();
+    };
+    window.addEventListener('online', onOnline);
+
     return () => {
       if (swInterval) window.clearInterval(swInterval);
+      window.removeEventListener('online', onOnline);
       document.removeEventListener('visibilitychange', onVisible);
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
       }
     };
-  }, [applyTheme, refreshSession]);
+  }, [applyTheme, refreshSession, toast]);
 
   // Keep System Theme live-synced with OS light/dark changes
   useEffect(() => {

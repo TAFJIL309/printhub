@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Eye, MessageCircle, Plus, Search, Wallet } from 'lucide-react';
+import { Eye, MessageCircle, Pencil, Plus, Search, Trash2, Wallet } from 'lucide-react';
 import { buildWhatsAppLink, formatINR } from '@/lib/format';
 import { useApp } from '@/components/providers/AppProvider';
 import { Badge, Button, Card, Input, Label, Modal, NumericInput, PageHeader, Select } from '@/components/ui/primitives';
@@ -12,22 +12,62 @@ export default function CustomersPage() {
   const [customers, setCustomers] = useState<Array<Record<string, unknown>>>([]);
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Record<string, unknown> | null>(null);
   const [form, setForm] = useState({
     name: '', mobile: '', whatsapp: '', email: '', address: '', businessName: '',
     gstin: '', category: 'retail', creditLimitRupees: 15000, openingBalanceRupees: 0, notes: '',
   });
 
-  const load = () => fetch(`/api/customers?q=${encodeURIComponent(q)}`).then((r) => r.json()).then((d) => setCustomers(d.customers || []));
+  const load = () => fetch(`/api/customers?q=${encodeURIComponent(q)}`, { cache: 'no-store' }).then((r) => r.json()).then((d) => setCustomers(d.customers || []));
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleAdd = async (e: React.FormEvent) => {
+  const openAdd = () => {
+    setEditingId(null);
+    setForm({ name: '', mobile: '', whatsapp: '', email: '', address: '', businessName: '', gstin: '', category: 'retail', creditLimitRupees: 15000, openingBalanceRupees: 0, notes: '' });
+    setOpen(true);
+  };
+
+  const openEdit = (c: Record<string, unknown>) => {
+    setEditingId(String(c.id));
+    setForm({
+      name: String(c.name || ''),
+      mobile: String(c.mobile || ''),
+      whatsapp: String(c.whatsapp || c.mobile || ''),
+      email: String(c.email || ''),
+      address: String(c.address || ''),
+      businessName: String(c.business_name || ''),
+      gstin: String(c.gstin || ''),
+      category: String(c.category || 'retail'),
+      creditLimitRupees: Number(c.credit_limit_paise || 0) / 100,
+      openingBalanceRupees: Number(c.opening_balance_paise || 0) / 100,
+      notes: String(c.notes || ''),
+    });
+    setOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/customers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+    const res = await fetch('/api/customers', {
+      method: editingId ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(editingId ? { id: editingId, ...form } : form),
+    });
     const d = await res.json();
     if (!res.ok) return toast({ title: d.error, tone: 'error' });
-    toast({ title: 'Customer created!', tone: 'success' });
+    toast({ title: editingId ? 'Customer updated!' : 'Customer created!', tone: 'success' });
     setOpen(false);
-    setForm({ name: '', mobile: '', whatsapp: '', email: '', address: '', businessName: '', gstin: '', category: 'retail', creditLimitRupees: 15000, openingBalanceRupees: 0, notes: '' });
+    setEditingId(null);
+    load();
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    const res = await fetch(`/api/customers?id=${encodeURIComponent(String(deleteTarget.id))}`, { method: 'DELETE' });
+    const d = await res.json();
+    if (!res.ok) return toast({ title: d.error, tone: 'error' });
+    toast({ title: 'Customer deleted!', tone: 'success' });
+    setDeleteTarget(null);
     load();
   };
 
@@ -39,7 +79,7 @@ export default function CustomersPage() {
         actions={
           <>
             <Link href="/khata"><Button variant="outline" size="sm"><Wallet className="h-3.5 w-3.5" /> Digital Khata</Button></Link>
-            <Button size="sm" onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> Add Customer</Button>
+            <Button size="sm" onClick={openAdd}><Plus className="h-4 w-4" /> Add Customer</Button>
           </>
         }
       />
@@ -68,6 +108,7 @@ export default function CustomersPage() {
             <tbody className="divide-y divide-surface-border">
               {customers.map((c) => {
                 const due = Number(c.outstanding_paise || 0);
+                const isWalkin = Boolean(c.is_walkin);
                 return (
                   <tr key={String(c.id)} className="hover:bg-surface-low/60">
                     <td className="py-3 px-4">
@@ -80,12 +121,16 @@ export default function CustomersPage() {
                       <span className={due > 0 ? 'text-danger' : 'text-emerald-green'}>{formatINR(due)}</span>
                     </td>
                     <td className="py-3 px-4 text-right font-mono text-xs text-purple">{Number(c.loyalty_points || 0)}</td>
-                    <td className="py-3 px-4 text-right">
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex gap-1.5">
                         {due > 0 && Boolean(c.mobile) && (
                           <a href={buildWhatsAppLink(String(c.mobile), `Namaste ${c.name}, friendly reminder from PRINT HUB Barhi: Your pending balance is ${formatINR(due)}. Contact: +91 7250016902.`)} target="_blank" rel="noreferrer">
                             <Button size="icon" variant="outline" title="WhatsApp Reminder"><MessageCircle className="h-3.5 w-3.5 text-emerald-green" /></Button>
                           </a>
+                        )}
+                        <Button size="icon" variant="outline" onClick={() => openEdit(c)} title="Edit Customer"><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button>
+                        {!isWalkin && (
+                          <Button size="icon" variant="outline" onClick={() => setDeleteTarget(c)} title="Delete Customer"><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
                         )}
                         <Link href={`/customers/${c.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Profile</Button></Link>
                       </div>
@@ -99,6 +144,7 @@ export default function CustomersPage() {
         <div className="md:hidden divide-y divide-surface-border">
           {customers.map((c) => {
             const due = Number(c.outstanding_paise || 0);
+            const isWalkin = Boolean(c.is_walkin);
             return (
               <div key={String(c.id)} className="p-3.5 space-y-2">
                 <div className="flex items-start justify-between gap-2">
@@ -114,12 +160,9 @@ export default function CustomersPage() {
                     <span className={`font-mono font-bold ${due > 0 ? 'text-danger' : 'text-emerald-green'}`}>{formatINR(due)}</span>
                   </div>
                   <div className="flex gap-1.5">
-                    {due > 0 && Boolean(c.mobile) && (
-                      <a href={buildWhatsAppLink(String(c.mobile), `Namaste ${c.name}, friendly reminder from PRINT HUB Barhi: Your pending balance is ${formatINR(due)}. Contact: +91 7250016902.`)} target="_blank" rel="noreferrer">
-                        <Button size="icon" variant="outline" className="h-8 w-8"><MessageCircle className="h-3.5 w-3.5 text-emerald-green" /></Button>
-                      </a>
-                    )}
-                    <Link href={`/customers/${c.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Profile</Button></Link>
+                    <Button size="icon" variant="outline" onClick={() => openEdit(c)}><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button>
+                    {!isWalkin && <Button size="icon" variant="outline" onClick={() => setDeleteTarget(c)}><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>}
+                    <Link href={`/customers/${c.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /></Button></Link>
                   </div>
                 </div>
               </div>
@@ -128,8 +171,8 @@ export default function CustomersPage() {
         </div>
       </Card>
 
-      <Modal open={open} onClose={() => setOpen(false)} title="Add New Customer">
-        <form onSubmit={handleAdd} className="space-y-3">
+      <Modal open={open} onClose={() => setOpen(false)} title={editingId ? 'Edit Customer' : 'Add New Customer'}>
+        <form onSubmit={handleSave} className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div><Label>Customer Name *</Label><Input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             <div><Label>Mobile Number</Label><Input value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value, whatsapp: e.target.value })} /></div>
@@ -141,13 +184,23 @@ export default function CustomersPage() {
               </Select>
             </div>
             <div><Label>Credit Limit (₹)</Label><NumericInput min={0} value={form.creditLimitRupees} onValueChange={(v) => setForm({ ...form, creditLimitRupees: v })} /></div>
-            <div><Label>Opening Udhaar (₹)</Label><NumericInput min={0} value={form.openingBalanceRupees} onValueChange={(v) => setForm({ ...form, openingBalanceRupees: v })} /></div>
+            {!editingId && <div><Label>Opening Udhaar (₹)</Label><NumericInput min={0} value={form.openingBalanceRupees} onValueChange={(v) => setForm({ ...form, openingBalanceRupees: v })} /></div>}
             <div><Label>GSTIN</Label><Input value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value })} /></div>
             <div><Label>Email</Label><Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
           </div>
           <div><Label>Address</Label><Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
-          <Button type="submit" className="w-full">Save Customer</Button>
+          <Button type="submit" className="w-full">{editingId ? 'Save Changes' : 'Save Customer'}</Button>
         </form>
+      </Modal>
+
+      <Modal open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Delete Customer?">
+        <div className="space-y-4">
+          <p className="text-sm text-ink-subtle">Remove <strong>{String(deleteTarget?.name || '')}</strong> from customer list? Old bills & ledger history remain safe.</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button variant="danger" onClick={handleDelete}>Yes, Delete</Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

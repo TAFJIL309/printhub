@@ -133,6 +133,48 @@ export async function POST(req: Request) {
   }
 }
 
+export async function PATCH(req: Request) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+  if (!auth.user.isOwner && !auth.user.permissions.has('change_settings')) {
+    return NextResponse.json({ error: 'Permission denied' }, { status: 403 });
+  }
+  try {
+    const body = (await req.json()) as Record<string, unknown>;
+    const kind = String(body.kind || '');
+    const id = String(body.id || '');
+    if (!id || (kind !== 'upi' && kind !== 'bank')) {
+      return NextResponse.json({ error: 'Valid kind and id required.' }, { status: 400 });
+    }
+    const db = getAsyncDb(auth.user.workspaceMode);
+    if (kind === 'upi') {
+      await db
+        .prepare('UPDATE upi_accounts SET upi_id = ?, payee_name = ? WHERE id = ? AND business_id = ?')
+        .run(String(body.upiId || '').trim(), String(body.payeeName || '').trim(), id, auth.user.businessId);
+      return NextResponse.json({ ok: true });
+    }
+    await db
+      .prepare(
+        `UPDATE bank_accounts
+         SET account_nickname = ?, holder_name = ?, bank_name = ?, ifsc_code = ?, bank_branch = ?, account_type = ?
+         WHERE id = ? AND business_id = ?`
+      )
+      .run(
+        String(body.accountNickname || ''),
+        String(body.holderName || ''),
+        String(body.bankName || ''),
+        String(body.ifscCode || ''),
+        body.bankBranch ? String(body.bankBranch) : null,
+        String(body.accountType || 'current'),
+        id,
+        auth.user.businessId
+      );
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
+  }
+}
+
 export async function DELETE(req: Request) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;

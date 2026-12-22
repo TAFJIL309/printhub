@@ -105,3 +105,48 @@ export async function POST(req: Request) {
     .run(id, auth.user.businessId, String(body.branchId || auth.user.defaultBranchId), `EMP-${String(count + 1).padStart(3, '0')}`, String(body.name), String(body.mobile || ''), String(body.address || ''), String(body.designation || 'Staff'), String(body.department || 'Operations'), String(body.salaryType || 'monthly'), monthly, toPaise(Number(body.dailySalaryRupees || Math.round(Number(body.monthlySalaryRupees || 0) / 26))), Number(body.commissionRate || 0));
   return NextResponse.json({ ok: true, id }, { status: 201 });
 }
+
+export async function PATCH(req: Request) {
+  const auth = await requirePermission('manage_employees');
+  if (auth.error) return auth.error;
+  const body = (await req.json()) as Record<string, unknown>;
+  const id = String(body.id || '');
+  if (!id) return NextResponse.json({ error: 'Employee ID required' }, { status: 400 });
+  const db = getAsyncDb(auth.user.workspaceMode);
+  const old = await db
+    .prepare('SELECT * FROM employees WHERE id = ? AND business_id = ? LIMIT 1')
+    .get<Record<string, unknown>>(id, auth.user.businessId);
+  if (!old) return NextResponse.json({ error: 'Employee not found' }, { status: 404 });
+
+  const monthlyRupees = body.monthlySalaryRupees !== undefined ? Number(body.monthlySalaryRupees) : Number(old.monthly_salary_paise) / 100;
+  await db
+    .prepare(
+      `UPDATE employees
+       SET name = ?, mobile = ?, address = ?, designation = ?, department = ?, salary_type = ?, monthly_salary_paise = ?, daily_salary_paise = ?, commission_rate = ?
+       WHERE id = ? AND business_id = ?`
+    )
+    .run(
+      String(body.name ?? old.name),
+      String(body.mobile ?? old.mobile ?? ''),
+      String(body.address ?? old.address ?? ''),
+      String(body.designation ?? old.designation ?? 'Staff'),
+      String(body.department ?? old.department ?? 'Operations'),
+      String(body.salaryType ?? old.salary_type ?? 'monthly'),
+      toPaise(monthlyRupees),
+      toPaise(Number(body.dailySalaryRupees ?? Math.round(monthlyRupees / 26))),
+      Number(body.commissionRate ?? old.commission_rate ?? 0),
+      id,
+      auth.user.businessId
+    );
+  return NextResponse.json({ ok: true });
+}
+
+export async function DELETE(req: Request) {
+  const auth = await requirePermission('manage_employees');
+  if (auth.error) return auth.error;
+  const id = new URL(req.url).searchParams.get('id');
+  if (!id) return NextResponse.json({ error: 'Employee ID required' }, { status: 400 });
+  const db = getAsyncDb(auth.user.workspaceMode);
+  await db.prepare('DELETE FROM employees WHERE id = ? AND business_id = ?').run(id, auth.user.businessId);
+  return NextResponse.json({ ok: true });
+}

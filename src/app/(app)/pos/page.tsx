@@ -94,6 +94,7 @@ export default function PosBillingPage() {
   const [heldOpen, setHeldOpen] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [upiModalOpen, setUpiModalOpen] = useState(false);
   const [newCust, setNewCust] = useState({ name: '', mobile: '', address: '', gstin: '' });
   const [submitting, setSubmitting] = useState(false);
   const [idempKey, setIdempKey] = useState(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -383,7 +384,7 @@ export default function PosBillingPage() {
     }
   };
 
-  const handleCompleteSale = async () => {
+  const submitSale = async () => {
     if (cart.length === 0) return toast({ title: 'Add at least one product or printing service.', tone: 'warning' });
     if (!selectedCustomerId || !activeBranchId) return toast({ title: 'Select customer and branch.', tone: 'warning' });
 
@@ -428,20 +429,28 @@ export default function PosBillingPage() {
       payments,
     };
 
+    const queueOffline = () => {
+      enqueueOfflineBill({
+        idempotencyKey: idempKey,
+        queuedAt: new Date().toISOString(),
+        customerName: String(selectedCustomer?.name || 'Walk-in'),
+        totalRupees: totals.grand / 100,
+        payload,
+        status: 'queued',
+      });
+      setCart([]);
+      setPaidInput('');
+      setSecondPaidInput('');
+      setTxnRef('');
+      setUpiModalOpen(false);
+      setIdempKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      toast({ title: 'Saved Offline!', description: 'Internet wapas aate hi bill automatically sync ho jayega.', tone: 'warning' });
+    };
+
     setSubmitting(true);
     try {
       if (!navigator.onLine) {
-        enqueueOfflineBill({
-          idempotencyKey: idempKey,
-          queuedAt: new Date().toISOString(),
-          customerName: String(selectedCustomer?.name || 'Walk-in'),
-          totalRupees: totals.grand / 100,
-          payload,
-          status: 'queued',
-        });
-        setCart([]);
-        setIdempKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-        toast({ title: 'Queued Offline', description: 'Will sync automatically when connection returns.', tone: 'warning' });
+        queueOffline();
         return;
       }
 
@@ -455,6 +464,7 @@ export default function PosBillingPage() {
         toast({ title: 'Billing Error', description: d.error, tone: 'error' });
         return;
       }
+      setUpiModalOpen(false);
       toast({
         title: `Invoice ${d.invoiceNumber} Completed!`,
         description: `Total ${formatINR(d.grandTotalPaise)}${d.printOrderNumber ? ` · Job ${d.printOrderNumber} created` : ''}`,
@@ -463,15 +473,29 @@ export default function PosBillingPage() {
       setCart([]);
       setPaidInput('');
       setSecondPaidInput('');
+      setTxnRef('');
       setOverallDiscount(0);
       setDeliveryCharge(0);
       setDesignCharge(0);
       setInstallCharge(0);
       setIdempKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       router.push(`/invoices/${d.saleId}`);
+    } catch {
+      queueOffline();
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleCompleteSale = async () => {
+    if (cart.length === 0) return toast({ title: 'Add at least one product or printing service.', tone: 'warning' });
+    if (!selectedCustomerId || !activeBranchId) return toast({ title: 'Select customer and branch.', tone: 'warning' });
+    // If UPI payment is selected (primary or split), open big scannable QR popup first
+    if (totals.upiQrAmountPaise > 0) {
+      setUpiModalOpen(true);
+      return;
+    }
+    await submitSale();
   };
 
   holdBillRef.current = handleHoldBill;
@@ -913,6 +937,77 @@ export default function PosBillingPage() {
               <span>Complete Sale &amp; Print</span>
               <kbd className="px-2 py-1 rounded bg-surface-card border border-surface-border text-emerald-green font-bold">F9 / Ctrl+Enter</kbd>
             </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Big UPI QR Payment Confirmation Popup */}
+      <Modal
+        open={upiModalOpen}
+        onClose={() => !submitting && setUpiModalOpen(false)}
+        title="Scan & Pay via UPI"
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4 text-center">
+          <div className="rounded-2xl bg-gradient-to-br from-blue-500/10 via-cyan/10 to-emerald-500/10 border border-electric-blue/25 p-3">
+            <div className="text-[11px] uppercase tracking-wider font-bold text-ink-subtle">Payable UPI Amount</div>
+            <div className="font-display font-extrabold text-3xl text-electric-blue dark:text-cyan tabular-nums mt-0.5">
+              {formatINR(totals.upiQrAmountPaise, true)}
+            </div>
+            {totals.isPartialPayment && (
+              <div className="text-[11px] text-ink-muted mt-1 tabular-nums">
+                Total Bill {formatINR(totals.grand, true)} · {PAYMENT_MODES.find((m) => m.value === paymentMode)?.label} {formatINR(toPaise(totals.paid1), true)} + {PAYMENT_MODES.find((m) => m.value === totals.effectiveSecondMode)?.label} {formatINR(toPaise(totals.paid2), true)}
+              </div>
+            )}
+          </div>
+
+          {activeUpi ? (
+            <div className="inline-flex flex-col items-center gap-2 p-4 rounded-2xl bg-white border-2 border-slate-200 shadow-sm mx-auto">
+              <QrCodeImage value={upiUri} size={240} />
+              <div className="text-xs font-bold text-slate-900">{String(activeUpi.payee_name || 'PRINT HUB')}</div>
+              <div className="text-[11px] font-mono text-slate-600">{String(activeUpi.upi_id)}</div>
+            </div>
+          ) : (
+            <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200">
+              Abhi koi UPI ID saved nahi hai. <strong>UPI Settings</strong> me apna UPI ID add karein — tab yahan bada scannable QR dikhega.
+            </div>
+          )}
+
+          <div className="text-left space-y-1">
+            <Label htmlFor="upi-modal-ref" className="text-xs">UTR / Transaction Ref (Optional)</Label>
+            <Input
+              id="upi-modal-ref"
+              placeholder="e.g. 435612349876"
+              value={txnRef}
+              onChange={(e) => setTxnRef(e.target.value)}
+            />
+          </div>
+
+          <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 leading-snug">
+            PhonePe / GPay / Paytm app me <strong>{formatINR(totals.upiQrAmountPaise, true)}</strong> receive hone ke baad hi neeche confirm dabayein. (Auto webhook verification ke liye Razorpay/Cashfree keys required hain.)
+          </div>
+
+          <div className="flex gap-2 pt-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              disabled={submitting}
+              onClick={() => setUpiModalOpen(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="emerald"
+              size="lg"
+              className="flex-1 font-bold"
+              disabled={submitting}
+              onClick={submitSale}
+            >
+              <CheckCircle2 className="h-5 w-5" />
+              {submitting ? 'Generating Bill...' : 'Payment Received — Generate Bill'}
+            </Button>
           </div>
         </div>
       </Modal>

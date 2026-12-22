@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Eye, Plus, Wallet } from 'lucide-react';
+import { Eye, Pencil, Plus, Trash2, Wallet } from 'lucide-react';
 import { formatINR } from '@/lib/format';
 import { useApp } from '@/components/providers/AppProvider';
 import { Button, Card, Input, Label, Modal, NumericInput, PageHeader, Select } from '@/components/ui/primitives';
@@ -11,18 +11,59 @@ export default function SuppliersPage() {
   const { branches, toast } = useApp();
   const [suppliers, setSuppliers] = useState<Array<Record<string, unknown>>>([]);
   const [addOpen, setAddOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Record<string, unknown> | null>(null);
   const [payTarget, setPayTarget] = useState<Record<string, unknown> | null>(null);
   const [payAmt, setPayAmt] = useState(0);
   const [payMethod, setPayMethod] = useState('bank_transfer');
   const [form, setForm] = useState({ name: '', companyName: '', mobile: '', address: '', gstin: '', bankDetails: '', openingBalanceRupees: 0 });
 
-  const load = () => fetch('/api/suppliers').then((r) => r.json()).then((d) => setSuppliers(d.suppliers || []));
+  const load = () => fetch('/api/suppliers', { cache: 'no-store' }).then((r) => r.json()).then((d) => setSuppliers(d.suppliers || []));
   useEffect(() => { load(); }, []);
 
-  const handleAdd = async (e: React.FormEvent) => {
+  const openAdd = () => {
+    setEditingId(null);
+    setForm({ name: '', companyName: '', mobile: '', address: '', gstin: '', bankDetails: '', openingBalanceRupees: 0 });
+    setAddOpen(true);
+  };
+
+  const openEdit = (s: Record<string, unknown>) => {
+    setEditingId(String(s.id));
+    setForm({
+      name: String(s.name || ''),
+      companyName: String(s.company_name || ''),
+      mobile: String(s.mobile || ''),
+      address: String(s.address || ''),
+      gstin: String(s.gstin || ''),
+      bankDetails: String(s.bank_details || ''),
+      openingBalanceRupees: Number(s.opening_balance_paise || 0) / 100,
+    });
+    setAddOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await fetch('/api/suppliers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
-    if (res.ok) { toast({ title: 'Supplier added!', tone: 'success' }); setAddOpen(false); load(); }
+    const res = await fetch('/api/suppliers', {
+      method: editingId ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(editingId ? { id: editingId, ...form } : form),
+    });
+    const d = await res.json();
+    if (!res.ok) return toast({ title: d.error || 'Failed', tone: 'error' });
+    toast({ title: editingId ? 'Supplier updated!' : 'Supplier added!', tone: 'success' });
+    setAddOpen(false);
+    setEditingId(null);
+    load();
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    const res = await fetch(`/api/suppliers?id=${encodeURIComponent(String(deleteTarget.id))}`, { method: 'DELETE' });
+    const d = await res.json();
+    if (!res.ok) return toast({ title: d.error || 'Failed', tone: 'error' });
+    toast({ title: 'Supplier deleted!', tone: 'success' });
+    setDeleteTarget(null);
+    load();
   };
 
   const handlePay = async (e: React.FormEvent) => {
@@ -46,7 +87,7 @@ export default function SuppliersPage() {
       <PageHeader
         title="Suppliers & Vendors"
         subtitle="Manage flex, paper, ink & hardware suppliers with live payable ledgers"
-        actions={<Button size="sm" onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" /> Add Supplier</Button>}
+        actions={<Button size="sm" onClick={openAdd}><Plus className="h-4 w-4" /> Add Supplier</Button>}
       />
 
       <Card className="overflow-hidden">
@@ -71,13 +112,15 @@ export default function SuppliersPage() {
                   <td className="py-3 px-4 font-mono text-xs text-ink-muted whitespace-nowrap">{String(s.mobile || '—')}</td>
                   <td className="py-3 px-4 text-right font-mono text-xs whitespace-nowrap">{formatINR(Number(s.total_purchases_paise || 0))}</td>
                   <td className="py-3 px-4 text-right font-mono font-bold text-amber-600 whitespace-nowrap">{formatINR(Number(s.outstanding_paise || 0))}</td>
-                  <td className="py-3 px-4 text-right">
+                  <td className="py-3 px-4 text-right whitespace-nowrap">
                     <div className="inline-flex gap-1.5">
                       {Number(s.outstanding_paise) > 0 && (
                         <Button size="sm" variant="emerald" onClick={() => { setPayTarget(s); setPayAmt(Number(s.outstanding_paise) / 100); }}>
                           <Wallet className="h-3.5 w-3.5" /> Pay
                         </Button>
                       )}
+                      <Button size="icon" variant="outline" onClick={() => openEdit(s)} title="Edit Supplier"><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button>
+                      <Button size="icon" variant="outline" onClick={() => setDeleteTarget(s)} title="Delete Supplier"><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
                       <Link href={`/suppliers/${s.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Ledger</Button></Link>
                     </div>
                   </td>
@@ -99,12 +142,9 @@ export default function SuppliersPage() {
                   <span className="font-mono font-bold text-amber-600">{formatINR(Number(s.outstanding_paise || 0))}</span>
                 </div>
                 <div className="flex gap-1.5">
-                  {Number(s.outstanding_paise) > 0 && (
-                    <Button size="sm" variant="emerald" onClick={() => { setPayTarget(s); setPayAmt(Number(s.outstanding_paise) / 100); }}>
-                      <Wallet className="h-3.5 w-3.5" /> Pay
-                    </Button>
-                  )}
-                  <Link href={`/suppliers/${s.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Ledger</Button></Link>
+                  <Button size="icon" variant="outline" onClick={() => openEdit(s)}><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button>
+                  <Button size="icon" variant="outline" onClick={() => setDeleteTarget(s)}><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
+                  <Link href={`/suppliers/${s.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /></Button></Link>
                 </div>
               </div>
             </div>
@@ -112,19 +152,29 @@ export default function SuppliersPage() {
         </div>
       </Card>
 
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Supplier">
-        <form onSubmit={handleAdd} className="space-y-3">
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title={editingId ? 'Edit Supplier' : 'Add Supplier'}>
+        <form onSubmit={handleSave} className="space-y-3">
           <div><Label>Supplier Name *</Label><Input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
           <div className="grid grid-cols-2 gap-3">
             <div><Label>Company Name</Label><Input value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} /></div>
             <div><Label>Mobile</Label><Input value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value })} /></div>
             <div><Label>GSTIN</Label><Input value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value })} /></div>
-            <div><Label>Opening Payable (₹)</Label><NumericInput min={0} value={form.openingBalanceRupees} onValueChange={(v) => setForm({ ...form, openingBalanceRupees: v })} /></div>
+            {!editingId && <div><Label>Opening Payable (₹)</Label><NumericInput min={0} value={form.openingBalanceRupees} onValueChange={(v) => setForm({ ...form, openingBalanceRupees: v })} /></div>}
           </div>
           <div><Label>Address</Label><Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
           <div><Label>Bank Details</Label><Input value={form.bankDetails} onChange={(e) => setForm({ ...form, bankDetails: e.target.value })} /></div>
-          <Button type="submit" className="w-full">Save Supplier</Button>
+          <Button type="submit" className="w-full">{editingId ? 'Save Changes' : 'Save Supplier'}</Button>
         </form>
+      </Modal>
+
+      <Modal open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Delete Supplier?">
+        <div className="space-y-4">
+          <p className="text-sm text-ink-subtle">Remove <strong>{String(deleteTarget?.name || '')}</strong> from suppliers? Old purchase history remains safe.</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button variant="danger" onClick={handleDelete}>Yes, Delete</Button>
+          </div>
+        </div>
       </Modal>
 
       <Modal open={Boolean(payTarget)} onClose={() => setPayTarget(null)} title={`Pay Supplier: ${payTarget?.name || ''}`}>

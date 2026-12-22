@@ -138,3 +138,55 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
   }
 }
+
+export async function PATCH(req: Request) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+  try {
+    const body = (await req.json()) as Record<string, unknown>;
+    const id = String(body.id || '');
+    if (!id) return NextResponse.json({ error: 'Quotation ID required' }, { status: 400 });
+    const db = getAsyncDb(auth.user.workspaceMode);
+    const old = await db
+      .prepare('SELECT * FROM quotations WHERE id = ? AND business_id = ? LIMIT 1')
+      .get<Record<string, unknown>>(id, auth.user.businessId);
+    if (!old) return NextResponse.json({ error: 'Quotation not found' }, { status: 404 });
+
+    await db
+      .prepare(
+        `UPDATE quotations SET valid_until = ?, status = ?, terms = ?, notes = ? WHERE id = ? AND business_id = ?`
+      )
+      .run(
+        body.validUntil !== undefined ? (body.validUntil ? String(body.validUntil) : null) : old.valid_until,
+        String(body.status ?? old.status ?? 'sent'),
+        body.terms !== undefined ? (body.terms ? String(body.terms) : null) : old.terms,
+        body.notes !== undefined ? (body.notes ? String(body.notes) : null) : old.notes,
+        id,
+        auth.user.businessId
+      );
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
+  }
+}
+
+export async function DELETE(req: Request) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+  try {
+    const id = new URL(req.url).searchParams.get('id');
+    if (!id) return NextResponse.json({ error: 'Quotation ID required' }, { status: 400 });
+    const db = getAsyncDb(auth.user.workspaceMode);
+    const existing = await db
+      .prepare('SELECT id FROM quotations WHERE id = ? AND business_id = ? LIMIT 1')
+      .get<{ id: string }>(id, auth.user.businessId);
+    if (!existing) return NextResponse.json({ error: 'Quotation not found' }, { status: 404 });
+    await db.transaction(async () => {
+      await db.prepare('DELETE FROM quotation_items WHERE quotation_id = ?').run(id);
+      await db.prepare('DELETE FROM quotations WHERE id = ? AND business_id = ?').run(id, auth.user.businessId);
+    });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
+  }
+}

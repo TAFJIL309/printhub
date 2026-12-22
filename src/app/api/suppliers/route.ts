@@ -62,3 +62,55 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
   }
 }
+
+export async function PATCH(req: Request) {
+  const auth = await requirePermission('manage_inventory');
+  if (auth.error) return auth.error;
+  try {
+    const body = (await req.json()) as Record<string, unknown>;
+    const id = String(body.id || '');
+    if (!id) return NextResponse.json({ error: 'Supplier ID required' }, { status: 400 });
+    const db = getAsyncDb(auth.user.workspaceMode);
+    const old = await db
+      .prepare('SELECT * FROM suppliers WHERE id = ? AND business_id = ? AND deleted_at IS NULL LIMIT 1')
+      .get<Record<string, unknown>>(id, auth.user.businessId);
+    if (!old) return NextResponse.json({ error: 'Supplier not found' }, { status: 404 });
+    await db
+      .prepare(
+        `UPDATE suppliers
+         SET name = ?, company_name = ?, mobile = ?, whatsapp = ?, address = ?, gstin = ?, bank_details = ?, notes = ?, updated_at = datetime('now')
+         WHERE id = ? AND business_id = ?`
+      )
+      .run(
+        String(body.name ?? old.name),
+        body.companyName !== undefined ? (body.companyName ? String(body.companyName) : null) : old.company_name,
+        body.mobile !== undefined ? (body.mobile ? String(body.mobile) : null) : old.mobile,
+        body.mobile !== undefined ? (body.mobile ? String(body.mobile) : null) : old.whatsapp,
+        body.address !== undefined ? (body.address ? String(body.address) : null) : old.address,
+        body.gstin !== undefined ? (body.gstin ? String(body.gstin) : null) : old.gstin,
+        body.bankDetails !== undefined ? (body.bankDetails ? String(body.bankDetails) : null) : old.bank_details,
+        body.notes !== undefined ? (body.notes ? String(body.notes) : null) : old.notes,
+        id,
+        auth.user.businessId
+      );
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
+  }
+}
+
+export async function DELETE(req: Request) {
+  const auth = await requirePermission('manage_inventory');
+  if (auth.error) return auth.error;
+  try {
+    const id = new URL(req.url).searchParams.get('id');
+    if (!id) return NextResponse.json({ error: 'Supplier ID required' }, { status: 400 });
+    const db = getAsyncDb(auth.user.workspaceMode);
+    await db
+      .prepare("UPDATE suppliers SET deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND business_id = ?")
+      .run(id, auth.user.businessId);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
+  }
+}

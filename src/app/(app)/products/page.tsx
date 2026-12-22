@@ -2,13 +2,13 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Camera, Download, Eye, Plus, Search } from 'lucide-react';
+import { Camera, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { formatINR } from '@/lib/format';
 import { downloadCsv, downloadExcel, downloadPdfTable } from '@/lib/export';
 import { optimizeImageForUpload } from '@/lib/image-optimize';
 import { useApp } from '@/components/providers/AppProvider';
-import { Badge, Button, Card, Input, PageHeader } from '@/components/ui/primitives';
+import { Badge, Button, Card, Input, Modal, PageHeader } from '@/components/ui/primitives';
 import { ImportMenu } from '@/components/inventory/ImportMenu';
 
 export default function ProductsPage() {
@@ -16,6 +16,7 @@ export default function ProductsPage() {
   const [products, setProducts] = useState<Array<Record<string, unknown>>>([]);
   const [canSeeCost, setCanSeeCost] = useState(false);
   const [q, setQ] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Record<string, unknown> | null>(null);
 
   const load = async () => {
     const qs = new URLSearchParams();
@@ -74,6 +75,16 @@ export default function ProductsPage() {
     } catch (err) {
       toast({ title: err instanceof Error ? err.message : 'Upload failed', tone: 'error' });
     }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    const res = await fetch(`/api/products?id=${encodeURIComponent(String(deleteTarget.id))}`, { method: 'DELETE' });
+    const d = await res.json();
+    if (!res.ok) return toast({ title: d.error || 'Delete failed', tone: 'error' });
+    toast({ title: 'Product deleted!', tone: 'success' });
+    setDeleteTarget(null);
+    load();
   };
 
   const headers = ['SKU', 'Barcode', 'Name', 'Brand', 'MRP (₹)', 'Retail (₹)', 'Wholesale (₹)', 'Stock', 'Unit', 'GST %'];
@@ -158,8 +169,13 @@ export default function ProductsPage() {
                     <td className="py-3 px-4 text-right font-mono text-xs text-ink-subtle line-through">{formatINR(Number(p.mrp_paise))}</td>
                     <td className="py-3 px-4 text-right font-mono font-bold text-emerald-green">{formatINR(Number(p.selling_price_paise))}</td>
                     <td className="py-3 px-4 text-right"><Badge tone={low ? 'red' : 'green'}>{st} {String(p.unit)}</Badge></td>
-                    <td className="py-3 px-4 text-right">
-                      <Link href={`/products/${p.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Details</Button></Link>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex gap-1.5">
+                        <Link href={`/products/${p.id}`}><Button size="sm" variant="outline"><Pencil className="h-3.5 w-3.5 text-electric-blue" /> Edit</Button></Link>
+                        {hasPerm('manage_inventory') && (
+                          <Button size="icon" variant="outline" onClick={() => setDeleteTarget(p)} title="Delete Product"><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -187,15 +203,31 @@ export default function ProductsPage() {
               <div className="flex-1 min-w-0">
                 <Link href={`/products/${p.id}`} className="font-bold text-sm text-ink truncate block">{String(p.name)}</Link>
                 <div className="text-[11px] font-mono text-ink-subtle">{String(p.sku)}</div>
-                <div className="flex items-center justify-between mt-1.5">
+                <div className="flex items-center justify-between mt-1.5 gap-2">
                   <span className="font-mono font-bold text-sm text-emerald-green">{formatINR(Number(p.selling_price_paise))}</span>
-                  <Badge tone={low ? 'red' : 'green'}>{st} {String(p.unit)}</Badge>
+                  <div className="flex items-center gap-1.5">
+                    <Badge tone={low ? 'red' : 'green'}>{st} {String(p.unit)}</Badge>
+                    <Link href={`/products/${p.id}`}><Button size="icon" variant="outline" title="Edit"><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button></Link>
+                    {hasPerm('manage_inventory') && (
+                      <Button size="icon" variant="outline" onClick={() => setDeleteTarget(p)} title="Delete"><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
+                    )}
+                  </div>
                 </div>
               </div>
             </Card>
           );
         })}
       </div>
+
+      <Modal open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Delete Product?">
+        <div className="space-y-4">
+          <p className="text-sm text-ink-subtle">Remove <strong>{String(deleteTarget?.name || '')}</strong> from active catalog? Past bills remain safe.</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button variant="danger" onClick={handleDelete}>Yes, Delete</Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

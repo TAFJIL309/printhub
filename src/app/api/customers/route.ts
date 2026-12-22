@@ -89,3 +89,65 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
   }
 }
+
+export async function PATCH(req: Request) {
+  const auth = await requirePermission('access_customer_data');
+  if (auth.error) return auth.error;
+  try {
+    const body = (await req.json()) as Record<string, unknown>;
+    const id = String(body.id || '');
+    if (!id) return NextResponse.json({ error: 'Customer ID required' }, { status: 400 });
+    const db = getAsyncDb(auth.user.workspaceMode);
+    const existing = await db
+      .prepare('SELECT * FROM customers WHERE id = ? AND business_id = ? AND deleted_at IS NULL LIMIT 1')
+      .get<Record<string, unknown>>(id, auth.user.businessId);
+    if (!existing) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
+
+    await db
+      .prepare(
+        `UPDATE customers
+         SET name = ?, mobile = ?, whatsapp = ?, email = ?, address = ?, business_name = ?, gstin = ?, category = ?, credit_limit_paise = ?, notes = ?, updated_at = datetime('now')
+         WHERE id = ? AND business_id = ?`
+      )
+      .run(
+        String(body.name ?? existing.name),
+        body.mobile !== undefined ? (body.mobile ? String(body.mobile) : null) : existing.mobile,
+        body.whatsapp !== undefined ? (body.whatsapp ? String(body.whatsapp) : null) : existing.whatsapp,
+        body.email !== undefined ? (body.email ? String(body.email) : null) : existing.email,
+        body.address !== undefined ? (body.address ? String(body.address) : null) : existing.address,
+        body.businessName !== undefined ? (body.businessName ? String(body.businessName) : null) : existing.business_name,
+        body.gstin !== undefined ? (body.gstin ? String(body.gstin) : null) : existing.gstin,
+        String(body.category ?? existing.category ?? 'retail'),
+        body.creditLimitRupees !== undefined ? toPaise(Number(body.creditLimitRupees)) : Number(existing.credit_limit_paise || 0),
+        body.notes !== undefined ? (body.notes ? String(body.notes) : null) : existing.notes,
+        id,
+        auth.user.businessId
+      );
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
+  }
+}
+
+export async function DELETE(req: Request) {
+  const auth = await requirePermission('access_customer_data');
+  if (auth.error) return auth.error;
+  try {
+    const id = new URL(req.url).searchParams.get('id');
+    if (!id) return NextResponse.json({ error: 'Customer ID required' }, { status: 400 });
+    const db = getAsyncDb(auth.user.workspaceMode);
+    const cust = await db
+      .prepare('SELECT id, is_walkin, name FROM customers WHERE id = ? AND business_id = ? AND deleted_at IS NULL LIMIT 1')
+      .get<{ id: string; is_walkin: number | boolean; name: string }>(id, auth.user.businessId);
+    if (!cust) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
+    if (Boolean(cust.is_walkin)) {
+      return NextResponse.json({ error: 'Default Walk-in Customer delete nahi kar sakte.' }, { status: 400 });
+    }
+    await db
+      .prepare("UPDATE customers SET deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND business_id = ?")
+      .run(id, auth.user.businessId);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
+  }
+}

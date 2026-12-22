@@ -3,15 +3,18 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, Eye, MessageCircle, Plus, Printer } from 'lucide-react';
+import { ArrowRight, Eye, MessageCircle, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
 import { buildWhatsAppLink, formatDateIST, formatINR } from '@/lib/format';
 import { useApp } from '@/components/providers/AppProvider';
-import { Badge, Button, Card, PageHeader } from '@/components/ui/primitives';
+import { Badge, Button, Card, Input, Label, Modal, PageHeader, Select, Textarea } from '@/components/ui/primitives';
 
 export default function QuotationsPage() {
   const router = useRouter();
   const { toast } = useApp();
   const [quotes, setQuotes] = useState<Array<Record<string, unknown>>>([]);
+  const [editTarget, setEditTarget] = useState<Record<string, unknown> | null>(null);
+  const [editForm, setEditForm] = useState({ validUntil: '', status: 'sent', terms: '', notes: '' });
+  const [deleteTarget, setDeleteTarget] = useState<Record<string, unknown> | null>(null);
 
   const load = () => fetch('/api/quotations', { cache: 'no-store' }).then((r) => r.json()).then((d) => setQuotes(d.quotations || []));
   useEffect(() => { load(); }, []);
@@ -25,6 +28,41 @@ export default function QuotationsPage() {
     if (!res.ok) return toast({ title: d.error, tone: 'error' });
     toast({ title: `Converted to Invoice ${d.invoiceNumber}!`, tone: 'success' });
     router.push(`/invoices/${d.saleId}`);
+  };
+
+  const openEdit = (q: Record<string, unknown>) => {
+    setEditTarget(q);
+    setEditForm({
+      validUntil: q.valid_until ? String(q.valid_until).slice(0, 10) : '',
+      status: String(q.status || 'sent'),
+      terms: String(q.terms || ''),
+      notes: String(q.notes || ''),
+    });
+  };
+
+  const handleEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    const res = await fetch('/api/quotations', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: String(editTarget.id), ...editForm }),
+    });
+    const d = await res.json();
+    if (!res.ok) return toast({ title: d.error || 'Update failed', tone: 'error' });
+    toast({ title: 'Quotation updated!', tone: 'success' });
+    setEditTarget(null);
+    load();
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    const res = await fetch(`/api/quotations?id=${encodeURIComponent(String(deleteTarget.id))}`, { method: 'DELETE' });
+    const d = await res.json();
+    if (!res.ok) return toast({ title: d.error || 'Delete failed', tone: 'error' });
+    toast({ title: 'Quotation deleted!', tone: 'success' });
+    setDeleteTarget(null);
+    load();
   };
 
   return (
@@ -62,18 +100,16 @@ export default function QuotationsPage() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <Link href={`/quotations/${q.id}?print=1`}>
-                    <Button size="sm" variant="primary">
-                      <Printer className="h-3.5 w-3.5" /> Print
-                    </Button>
+                    <Button size="sm" variant="primary"><Printer className="h-3.5 w-3.5" /> Print</Button>
                   </Link>
                   <Link href={`/quotations/${q.id}`}>
-                    <Button size="sm" variant="outline">
-                      <Eye className="h-3.5 w-3.5" /> Preview / PDF
-                    </Button>
+                    <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Preview / PDF</Button>
                   </Link>
+                  <Button size="icon" variant="outline" onClick={() => openEdit(q)} title="Edit Quotation"><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button>
+                  <Button size="icon" variant="outline" onClick={() => setDeleteTarget(q)} title="Delete Quotation"><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
                   {Boolean(q.customer_mobile) && (
                     <a href={buildWhatsAppLink(String(q.customer_mobile), waMsg)} target="_blank" rel="noreferrer">
-                      <Button size="sm" variant="outline" title="Share on WhatsApp">
+                      <Button size="icon" variant="outline" title="Share on WhatsApp">
                         <MessageCircle className="h-3.5 w-3.5 text-emerald-green" />
                       </Button>
                     </a>
@@ -89,6 +125,35 @@ export default function QuotationsPage() {
           })}
         </div>
       )}
+
+      <Modal open={Boolean(editTarget)} onClose={() => setEditTarget(null)} title={`Edit Quotation ${String(editTarget?.quote_number || '')}`}>
+        <form onSubmit={handleEdit} className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div><Label>Valid Till</Label><Input type="date" value={editForm.validUntil} onChange={(e) => setEditForm({ ...editForm, validUntil: e.target.value })} /></div>
+            <div><Label>Status</Label>
+              <Select value={editForm.status} onChange={(e) => setEditForm({ ...editForm, status: e.target.value })}>
+                <option value="draft">Draft</option>
+                <option value="sent">Sent</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+              </Select>
+            </div>
+          </div>
+          <div><Label>Terms & Conditions</Label><Textarea rows={2} value={editForm.terms} onChange={(e) => setEditForm({ ...editForm, terms: e.target.value })} /></div>
+          <div><Label>Notes</Label><Textarea rows={2} value={editForm.notes} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} /></div>
+          <Button type="submit" className="w-full">Save Changes</Button>
+        </form>
+      </Modal>
+
+      <Modal open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Delete Quotation?">
+        <div className="space-y-4">
+          <p className="text-sm text-ink-subtle">Delete quotation <strong>{String(deleteTarget?.quote_number || '')}</strong>?</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button variant="danger" onClick={handleDelete}>Yes, Delete</Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -43,11 +43,19 @@
 <body>
   <div class="card">
     <h1>Cannot Reach PRINT HUB Server</h1>
-    <p>Internet connection ya server URL check karo, phir Retry click karo.</p>
+    <p>Internet connection band hai — jaise hi internet aayega, app automatically reconnect ho jayega. Ya Retry dabayein.</p>
     <div class="btns">
       <button class="primary" onclick="window.printHubDesktop.retryConnection()">Retry Connection</button>
       <button class="outline" onclick="window.printHubDesktop.openUrlSetup()">Change URL</button>
     </div>
   </div>
+  <script>
+    window.addEventListener('online', () => {
+      window.printHubDesktop.retryConnection();
+    });
+    setInterval(() => {
+      if (navigator.onLine) window.printHubDesktop.retryConnection();
+    }, 10000);
+  </script>
 </body>
 </html>

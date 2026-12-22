@@ -1,8 +1,14 @@
-const CACHE_NAME = 'printhub-erp-v6';
+const CACHE_NAME = 'printhub-erp-v7';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icons/icon.svg',
   '/images/print-hub-hero-banner.jpg',
+];
+const OFFLINE_CACHE_APIS = [
+  '/api/products',
+  '/api/services',
+  '/api/customers',
+  '/api/payments',
 ];
 
 self.addEventListener('install', (event) => {
@@ -23,26 +29,35 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+  if (request.method !== 'GET') return;
   const url = request.url;
-  if (
-    request.method !== 'GET' ||
-    url.includes('/api/') ||
-    url.includes('/auth/') ||
-    url.includes('/login') ||
-    url.includes('/setup') ||
-    request.mode === 'navigate'
-  ) {
-    return;
-  }
+  if (!url.startsWith(self.location.origin)) return;
+  if (url.includes('/auth/') || url.includes('/login') || url.includes('/setup')) return;
+
+  const isCatalogApi = OFFLINE_CACHE_APIS.some((p) => url.includes(p));
+  if (url.includes('/api/') && !isCatalogApi) return;
+
+  // Network-first with cache fallback so POS, pages, and catalog keep working offline
   event.respondWith(
     fetch(request)
       .then((response) => {
-        if (response && response.status === 200 && url.startsWith(self.location.origin)) {
+        if (response && response.status === 200) {
           const clone = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, clone)).catch(() => undefined);
         }
         return response;
       })
-      .catch(() => caches.match(request))
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        if (request.mode === 'navigate') {
+          const fallback = (await caches.match('/pos')) || (await caches.match('/dashboard'));
+          if (fallback) return fallback;
+        }
+        return new Response(JSON.stringify({ offline: true, error: 'Offline mode' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      })
   );
 });

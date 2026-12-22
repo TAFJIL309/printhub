@@ -17,6 +17,7 @@ import {
   ReceiptIndianRupee,
   Search,
   Split,
+  Trash2,
   Upload,
   UserCheck,
   UserPlus,
@@ -131,6 +132,17 @@ export default function PrintOrdersPage() {
 
   // Quick QR modal for existing order balance
   const [qrOrder, setQrOrder] = useState<Record<string, unknown> | null>(null);
+  const [deleteOrderTarget, setDeleteOrderTarget] = useState<Record<string, unknown> | null>(null);
+
+  const handleDeleteOrder = async () => {
+    if (!deleteOrderTarget) return;
+    const res = await fetch(`/api/orders?id=${encodeURIComponent(String(deleteOrderTarget.id))}`, { method: 'DELETE' });
+    const d = await res.json();
+    if (!res.ok) return toast({ title: d.error || 'Delete failed', tone: 'error' });
+    toast({ title: `Order ${String(deleteOrderTarget.order_number || '')} deleted!`, tone: 'success' });
+    setDeleteOrderTarget(null);
+    loadOrders();
+  };
 
   const loadOrders = useCallback(() => {
     fetch('/api/orders', { cache: 'no-store' })
@@ -1444,6 +1456,9 @@ export default function PrintOrdersPage() {
                                 <Link href={`/jobs/${o.id}`}>
                                   <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /></Button>
                                 </Link>
+                                <Button size="sm" variant="outline" onClick={() => setDeleteOrderTarget(o)} title="Delete Order" className="text-danger">
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
                               </div>
                             </td>
                           </tr>
@@ -1494,6 +1509,7 @@ export default function PrintOrdersPage() {
                           )}
                           <Button size="sm" variant="outline" onClick={() => handleRepeatOrder(o)}><Copy className="h-3.5 w-3.5" /></Button>
                           <Link href={`/jobs/${o.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /></Button></Link>
+                          <Button size="sm" variant="outline" onClick={() => setDeleteOrderTarget(o)} className="text-danger"><Trash2 className="h-3.5 w-3.5" /></Button>
                         </div>
                       </div>
                     </Card>
@@ -1628,6 +1644,18 @@ export default function PrintOrdersPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal open={Boolean(deleteOrderTarget)} onClose={() => setDeleteOrderTarget(null)} title={`Delete Order ${String(deleteOrderTarget?.order_number || '')}?`}>
+        <div className="space-y-4">
+          <p className="text-sm text-ink-subtle">
+            Delete print order <strong>{String(deleteOrderTarget?.order_number || '')}</strong> ({String(deleteOrderTarget?.customer_name || '')}) and its job card?
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setDeleteOrderTarget(null)}>Cancel</Button>
+            <Button variant="danger" onClick={handleDeleteOrder}>Yes, Delete</Button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

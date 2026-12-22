@@ -122,3 +122,27 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
   }
 }
+
+export async function DELETE(req: Request) {
+  const auth = await requirePermission('manage_inventory');
+  if (auth.error) return auth.error;
+  try {
+    const id = new URL(req.url).searchParams.get('id');
+    if (!id) return NextResponse.json({ error: 'Product ID required' }, { status: 400 });
+    const db = getAsyncDb(auth.user.workspaceMode);
+    await db
+      .prepare("UPDATE products SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND business_id = ?")
+      .run(id, auth.user.businessId);
+    await logAudit(db, {
+      businessId: auth.user.businessId,
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      action: 'DELETE_PRODUCT',
+      entityType: 'product',
+      entityId: id,
+    });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
+  }
+}
