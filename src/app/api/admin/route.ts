@@ -58,14 +58,23 @@ export async function GET(req: Request) {
   }
 
   if (section === 'logs') {
+    if (!auth.user.isOwner && !auth.user.permissions.has('change_settings')) {
+      return NextResponse.json({ error: 'Permission denied: Owner or Admin required.' }, { status: 403 });
+    }
     const logs = await db.prepare('SELECT * FROM audit_logs WHERE business_id = ? ORDER BY created_at DESC LIMIT 120').all(auth.user.businessId);
     return NextResponse.json({ logs });
   }
 
   if (section === 'backups') {
+    if (!auth.user.isOwner && !auth.user.permissions.has('change_settings')) {
+      return NextResponse.json({ error: 'Permission denied: Owner or Admin required.' }, { status: 403 });
+    }
     const downloadFile = url.searchParams.get('download');
     if (downloadFile) {
       const safe = path.basename(downloadFile);
+      if (!safe.endsWith('.json') || safe.includes('..')) {
+        return NextResponse.json({ error: 'Invalid backup filename.' }, { status: 400 });
+      }
       const fp = path.join(getDbDir(), 'backups', safe);
       if (!fs.existsSync(fp)) return NextResponse.json({ error: 'Backup file not found' }, { status: 404 });
       return new NextResponse(fs.readFileSync(fp), {
@@ -407,6 +416,9 @@ export async function POST(req: Request) {
   }
 
   if (body.action === 'save_template') {
+    if (!auth.user.isOwner && !auth.user.permissions.has('change_settings')) {
+      return NextResponse.json({ error: 'Permission denied: change_settings required.' }, { status: 403 });
+    }
     await db.prepare('UPDATE message_templates SET title = ?, body = ? WHERE id = ? AND business_id = ?').run(
       String(body.title), String(body.body), String(body.id), auth.user.businessId
     );

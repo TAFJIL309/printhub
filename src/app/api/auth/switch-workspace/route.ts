@@ -5,8 +5,8 @@ import { getAsyncDb, isPostgresMode } from '@/lib/db/adapter';
 import { setSessionCookies, signSessionToken } from '@/lib/auth';
 
 export async function POST(req: Request) {
-  if (isPostgresMode()) {
-    return NextResponse.json({ ok: true, requiresLogin: true, workspaceMode: 'production' });
+  if (isPostgresMode() || process.env.VERCEL || process.env.NODE_ENV === 'production') {
+    return NextResponse.json({ error: 'Demo workspace switching is disabled in production.' }, { status: 403 });
   }
 
   const body = (await req.json().catch(() => ({}))) as { mode?: string };

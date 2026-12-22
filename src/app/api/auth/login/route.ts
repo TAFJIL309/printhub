@@ -7,8 +7,29 @@ import { PERSISTENT_SESSION_MS, setSessionCookies, signSessionToken, verifyPassw
 import { logAudit } from '@/lib/db/transactions';
 import { getClientIp, getErrorMessage } from '@/lib/http';
 
+// Lightweight per-instance IP brute-force limiter (15 attempts / 10 minutes)
+const ipAttempts = new Map<string, { count: number; resetAt: number }>();
+function checkIpRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const cur = ipAttempts.get(ip);
+  if (!cur || cur.resetAt <= now) {
+    ipAttempts.set(ip, { count: 1, resetAt: now + 10 * 60 * 1000 });
+    return true;
+  }
+  if (cur.count >= 15) return false;
+  cur.count += 1;
+  return true;
+}
+
 export async function POST(req: Request) {
   try {
+    const ip = getClientIp(req);
+    if (!checkIpRateLimit(ip)) {
+      return NextResponse.json(
+        { error: 'Too many login attempts from this network. Please wait 10 minutes.' },
+        { status: 429 }
+      );
+    }
     const body = await req.json();
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) {
@@ -22,7 +43,6 @@ export async function POST(req: Request) {
       : 'demo';
     const db = getAsyncDb(mode);
     const email = parsed.data.email.trim().toLowerCase();
-    const ip = getClientIp(req);
     const ua = req.headers.get('user-agent') || 'Browser';
     const deviceName = ua.includes('Android') ? 'Android Mobile' : ua.includes('iPhone') ? 'iPhone' : 'Desktop Browser';
 
@@ -80,6 +100,7 @@ export async function POST(req: Request) {
       }
     }
     if (!valid) {
+      await new Promise((r) => setTimeout(r, 150));
       const attempts = Number(user.failed_login_attempts || 0) + 1;
       const lockedUntil = attempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null;
       await db
