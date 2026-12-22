@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>PRINT HUB – Connection Lost</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: #0F172A;
+      color: #F8FAFC;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      max-width: 440px;
+      width: 100%;
+      background: #131D33;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      border-radius: 20px;
+      padding: 32px;
+      text-align: center;
+    }
+    h1 { font-size: 20px; margin-bottom: 10px; }
+    p { color: #94A3B8; font-size: 13px; line-height: 1.5; margin-bottom: 22px; }
+    .btns { display: flex; gap: 10px; justify-content: center; }
+    button {
+      height: 40px;
+      padding: 0 18px;
+      border-radius: 12px;
+      border: 0;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .primary { background: #2563EB; color: #fff; }
+    .outline { background: transparent; color: #CBD5E1; border: 1px solid rgba(148,163,184,0.35); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Cannot Reach PRINT HUB Server</h1>
+    <p>Internet connection ya server URL check karo, phir Retry click karo.</p>
+    <div class="btns">
+      <button class="primary" onclick="window.printHubDesktop.retryConnection()">Retry Connection</button>
+      <button class="outline" onclick="window.printHubDesktop.openUrlSetup()">Change URL</button>
+    </div>
+  </div>
+</body>
+</html>

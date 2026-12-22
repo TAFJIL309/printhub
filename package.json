@@ -1,0 +1,49 @@
+{
+  "name": "print-hub-smart-erp-pro",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PRINT HUB – SMART ERP PRO: Full-stack ERP, POS Billing & Print Shop Management System for India (Powered by OrinaTech)",
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "start": "next start --port 3000",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/erp.test.mjs",
+    "seed:demo": "tsx src/lib/db/seed-cli.ts"
+  },
+  "dependencies": {
+    "@supabase/ssr": "0.7.0",
+    "@supabase/supabase-js": "2.57.4",
+    "@types/pg": "^8.23.1",
+    "clsx": "2.1.1",
+    "framer-motion": "12.23.12",
+    "jspdf": "3.0.1",
+    "jspdf-autotable": "5.0.2",
+    "jsqr": "^1.4.0",
+    "lucide-react": "0.544.0",
+    "next": "^15.5.12",
+    "pg": "^8.23.1",
+    "qrcode": "1.5.4",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "react-is": "^19.1.1",
+    "recharts": "3.2.1",
+    "tailwind-merge": "2.6.0",
+    "tesseract.js": "^6.0.1",
+    "unpdf": "^1.0.2",
+    "xlsx": "0.18.5",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "22.18.6",
+    "@types/qrcode": "1.5.5",
+    "@types/react": "19.1.13",
+    "@types/react-dom": "19.1.9",
+    "autoprefixer": "10.4.20",
+    "postcss": "8.4.49",
+    "tailwindcss": "3.4.17",
+    "tsx": "4.20.5",
+    "typescript": "5.9.2"
+  }
+}

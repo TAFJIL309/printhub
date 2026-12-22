@@ -1,0 +1,194 @@
+import crypto from 'node:crypto';
+import { NextResponse } from 'next/server';
+import { requireAuth } from '@/lib/auth';
+import { getAsyncDb } from '@/lib/db/adapter';
+import { completeSaleAtomic, logAudit } from '@/lib/db/transactions';
+import { postJournalEntry } from '@/lib/db/accounting';
+import { toPaise } from '@/lib/format';
+import { getErrorMessage } from '@/lib/http';
+
+export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
+  const auth = await requireAuth();
+  if (auth.error) return auth.error;
+  const { id } = await context.params;
+
+  try {
+    const body = (await req.json().catch(() => ({}))) as {
+      isGstInvoice?: boolean;
+      markDelivered?: boolean;
+      payments?: Array<{
+        method: string;
+        amountRupees: number;
+        referenceNumber?: string;
+        bankAccountId?: string | null;
+        upiAccountId?: string | null;
+      }>;
+    };
+
+    const db = getAsyncDb(auth.user.workspaceMode);
+    const order = await db
+      .prepare('SELECT * FROM print_orders WHERE (id = ? OR order_number = ?) AND business_id = ?')
+      .get<Record<string, unknown>>(id, id, auth.user.businessId);
+    if (!order) return NextResponse.json({ error: 'Print order not found.' }, { status: 404 });
+
+    if (order.sale_id) {
+      const existingInv = await db
+        .prepare('SELECT id, invoice_number FROM invoices WHERE sale_id = ? LIMIT 1')
+        .get<{ id: string; invoice_number: string }>(String(order.sale_id));
+      return NextResponse.json({
+        ok: true,
+        alreadyConverted: true,
+        saleId: String(order.sale_id),
+        invoiceId: existingInv?.id || null,
+        invoiceNumber: existingInv?.invoice_number || null,
+      });
+    }
+
+    const totalRupees = Number(order.order_amount_paise || 0) / 100;
+    const advancePaise = Number(order.advance_paise || 0);
+    const remainingPaise = Math.max(0, Number(order.order_amount_paise || 0) - advancePaise);
+    const incomingPayments = (body.payments || [])
+      .filter((p) => p.method !== 'credit' && Number(p.amountRupees) > 0)
+      .map((p) => ({
+        method: p.method,
+        amountRupees: Math.min(Number(p.amountRupees), remainingPaise / 100),
+        referenceNumber: p.referenceNumber,
+        bankAccountId: p.bankAccountId ?? null,
+        upiAccountId: p.upiAccountId ?? null,
+      }));
+
+    // Create invoice atomically using ONLY newly collected remaining payments
+    const sale = await completeSaleAtomic(db, {
+      businessId: auth.user.businessId,
+      branchId: String(order.branch_id),
+      customerId: String(order.customer_id),
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      isGstInvoice: Boolean(body.isGstInvoice),
+      taxInclusive: false,
+      overallDiscountRupees: 0,
+      overallDiscountPercent: 0,
+      deliveryChargeRupees: 0,
+      designChargeRupees: 0,
+      installationChargeRupees: 0,
+      additionalChargesRupees: 0,
+      applyRoundOff: true,
+      notes: `Converted from Print Order ${String(order.order_number)}${order.dimensions ? ` (${order.dimensions})` : ''}`,
+      idempotencyKey: `order-bill-${String(order.id)}`,
+      createPrintJob: false,
+      items: [
+        {
+          itemType: 'service',
+          itemId: order.service_id ? String(order.service_id) : null,
+          itemName: `${String(order.service_type)}${order.dimensions ? ` (${String(order.dimensions)})` : ''}`,
+          qty: Number(order.qty || 1),
+          unitPriceRupees: Number((totalRupees / Math.max(1, Number(order.qty || 1))).toFixed(2)),
+          discountRupees: 0,
+          taxRate: 0,
+          widthFt: order.width_ft ? Number(order.width_ft) : null,
+          heightFt: order.height_ft ? Number(order.height_ft) : null,
+          extraChargesRupees: 0,
+          metadata: { sourceOrderId: order.id, sourceOrderNumber: order.order_number, advanceAdjustedRupees: advancePaise / 100 },
+        },
+      ],
+      payments: incomingPayments,
+    });
+
+    // Apply previously collected advance cleanly (ZERO duplicate payment row!)
+    await db.transaction(async () => {
+      let finalPaidPaise = sale.paidPaise;
+      let finalDuePaise = sale.duePaise;
+
+      if (advancePaise > 0 && !sale.duplicatePrevented) {
+        const appliedAdv = Math.min(advancePaise, finalDuePaise);
+        if (appliedAdv > 0) {
+          finalPaidPaise += appliedAdv;
+          finalDuePaise = Math.max(0, finalDuePaise - appliedAdv);
+          const payStatus = finalDuePaise === 0 ? 'paid' : 'partial';
+
+          await db
+            .prepare('UPDATE sales SET paid_paise = ?, due_paise = ?, payment_status = ? WHERE id = ?')
+            .run(finalPaidPaise, finalDuePaise, payStatus, sale.saleId);
+
+          const cust = await db
+            .prepare('SELECT outstanding_paise FROM customers WHERE id = ?')
+            .get<{ outstanding_paise: number }>(String(order.customer_id));
+          const newOut = Math.max(0, Number(cust?.outstanding_paise || 0) - appliedAdv);
+          await db
+            .prepare('UPDATE customers SET outstanding_paise = ? WHERE id = ?')
+            .run(newOut, String(order.customer_id));
+
+          await db
+            .prepare(
+              `INSERT INTO customer_ledger (id, business_id, customer_id, reference_type, reference_id, entry_type, description, debit_paise, credit_paise, balance_after_paise, created_by)
+               VALUES (?, ?, ?, 'advance_adjust', ?, 'credit', ?, 0, ?, ?, ?)`
+            )
+            .run(
+              crypto.randomUUID(),
+              auth.user.businessId,
+              String(order.customer_id),
+              sale.saleId,
+              `Advance adjusted from ${String(order.order_number)}`,
+              appliedAdv,
+              newOut,
+              auth.user.userId
+            );
+
+          // Find advance payment mode so Cash/UPI/Bank ledger stays exact
+          const advPay = await db
+            .prepare('SELECT method FROM payments WHERE business_id = ? AND payment_number = ? LIMIT 1')
+            .get<{ method: string }>(auth.user.businessId, `ADV-${String(order.order_number)}`);
+          const method = advPay?.method || 'cash';
+          const cashCode = method === 'upi' || method === 'qr' ? '1020' : method === 'bank_transfer' ? '1010' : '1000';
+
+          await postJournalEntry(db, {
+            businessId: auth.user.businessId,
+            branchId: String(order.branch_id),
+            referenceType: 'advance_adjust',
+            referenceId: sale.saleId,
+            narration: `Advance from ${String(order.order_number)} adjusted against ${sale.invoiceNumber}`,
+            createdBy: auth.user.userId,
+            lines: [
+              { accountCode: cashCode, debitPaise: appliedAdv, description: `Advance ${String(order.order_number)}` },
+              { accountCode: '1100', creditPaise: appliedAdv, description: `Receivable cleared ${sale.invoiceNumber}` },
+            ],
+          });
+        }
+      }
+
+      const newStatus = body.markDelivered ? 'delivered' : String(order.status);
+      await db
+        .prepare(
+          `UPDATE print_orders SET sale_id = ?, remaining_paise = ?, status = ?, updated_at = datetime('now') WHERE id = ?`
+        )
+        .run(sale.saleId, finalDuePaise, newStatus, String(order.id));
+      if (body.markDelivered) {
+        await db.prepare('UPDATE production_jobs SET stage = ? WHERE print_order_id = ?').run('delivered', String(order.id));
+      }
+
+      await logAudit(db, {
+        businessId: auth.user.businessId,
+        userId: auth.user.userId,
+        userName: auth.user.name,
+        action: 'CONVERT_ORDER_TO_BILL',
+        entityType: 'print_order',
+        entityId: String(order.id),
+        details: {
+          orderNumber: order.order_number,
+          invoiceNumber: sale.invoiceNumber,
+          advanceAdjustedPaise: toPaise(advancePaise / 100),
+          finalDuePaise,
+        },
+      });
+    });
+
+    return NextResponse.json({
+      ok: true,
+      saleId: sale.saleId,
+      invoiceId: sale.invoiceId,
+      invoiceNumber: sale.invoiceNumber,
+    });
+  } catch (err) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
+  }
+}

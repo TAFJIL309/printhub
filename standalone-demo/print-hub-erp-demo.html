@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PRINT HUB – Smart ERP Pro | Standalone Interactive Demo</title>
+  <style>
+    :root { --bg:#F5F7FC; --card:#FFFFFF; --low:#F8FAFF; --border:#DCE4F0; --ink:#0F172A; --muted:#475569; --blue:#2563EB; --cyan:#06B6D4; --pink:#EC4899; --yellow:#FACC15; --green:#10B981; --red:#EF4444; }
+    .dark { --bg:#0B1326; --card:#131D33; --low:#0F172A; --border:#2B3952; --ink:#F1F5F9; --muted:#94A3B8; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family: system-ui, -apple-system, 'Segoe UI', Inter, sans-serif; background:var(--bg); color:var(--ink); min-height:100vh; display:flex; }
+    .sidebar { width:240px; background:var(--card); border-right:1px solid var(--border); padding:18px; display:flex; flex-direction:column; gap:18px; flex-shrink:0; }
+    .logo { display:flex; align-items:center; gap:10px; font-weight:800; font-size:18px; }
+    .cmyk { height:3px; border-radius:9px; background:linear-gradient(90deg,#06B6D4 0 25%,#EC4899 25% 50%,#FACC15 50% 75%,#0F172A 75% 100%); }
+    .nav button { width:100%; text-align:left; padding:10px 12px; border:0; border-radius:12px; background:transparent; color:var(--muted); font-weight:600; font-size:13px; cursor:pointer; display:flex; justify-content:space-between; margin-bottom:4px; }
+    .nav button.active { background:rgba(37,99,235,0.12); color:var(--blue); }
+    .main { flex:1; padding:22px; overflow-y:auto; max-width:1360px; }
+    .topbar { display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:10px; }
+    .pill { font-size:11px; font-weight:700; padding:4px 10px; border-radius:99px; background:rgba(250,204,21,0.2); color:#854d0e; }
+    .dark .pill { color:#facc15; }
+    .btn { padding:8px 14px; border-radius:11px; border:1px solid var(--border); background:var(--card); color:var(--ink); font-weight:600; font-size:12px; cursor:pointer; }
+    .btn-blue { background:var(--blue); color:#fff; border-color:var(--blue); }
+    .btn-green { background:var(--green); color:#fff; border-color:var(--green); }
+    .hero { border-radius:20px; background:linear-gradient(135deg,#0F172A,#1E3A8A); color:#fff; padding:24px; margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px; }
+    .grid4 { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px; margin-bottom:18px; }
+    .grid2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:18px; padding:18px; box-shadow:0 4px 20px rgba(15,23,42,0.05); }
+    .kpi-lbl { font-size:12px; color:var(--muted); margin-bottom:6px; }
+    .kpi-val { font-size:26px; font-weight:800; font-variant-numeric:tabular-nums; }
+    input, select { width:100%; height:38px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--ink); padding:0 10px; font-size:13px; }
+    label { display:block; font-size:11px; font-weight:700; color:var(--muted); margin:8px 0 4px; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:99px; font-size:10px; font-weight:700; background:rgba(37,99,235,0.12); color:var(--blue); }
+    .kanban { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; }
+    .col { background:var(--low); border:1px solid var(--border); border-radius:16px; padding:12px; min-height:220px; }
+    .job-card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:10px; margin-top:8px; font-size:12px; }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { padding:10px; text-align:left; border-bottom:1px solid var(--border); }
+    @media(max-width:768px) { body { flex-direction:column; } .sidebar { width:100%; border-right:0; border-bottom:1px solid var(--border); } }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div>
+      <div class="logo">
+        <svg width="32" height="32" viewBox="0 0 64 64" fill="none">
+          <path d="M12 16L30 6L46 15L28 25L12 16Z" fill="#FACC15"/>
+          <path d="M12 20L24 27V54L12 47V20Z" fill="#06B6D4"/>
+          <path d="M30 24L48 14V44L30 54V24Z" fill="#0F172A"/>
+          <path d="M22 25L38 16L48 22L28 33L22 25Z" fill="#EC4899"/>
+          <path d="M28 33L42 25V42L28 50V33Z" fill="#2563EB"/>
+        </svg>
+        <span>PRINT <span style="color:#2563EB">HUB</span></span>
+      </div>
+      <div class="cmyk" style="margin-top:6px"></div>
+      <div style="font-size:10px;color:var(--muted);margin-top:4px">All Types of Printing Solutions</div>
+    </div>
+    <div class="nav" id="nav">
+      <button class="active" onclick="showTab('dashboard',this)">Dashboard</button>
+      <button onclick="showTab('flex',this)">Flex Calculator & POS</button>
+      <button onclick="showTab('kanban',this)">Job Kanban</button>
+      <button onclick="showTab('khata',this)">Customer Khata</button>
+      <button onclick="showTab('ai',this)">PRINT HUB AI</button>
+    </div>
+    <div style="margin-top:auto;font-size:11px;color:var(--muted)">
+      <div class="cmyk" style="margin-bottom:8px"></div>
+      <strong>PRINT HUB · Barhi</strong><br/>+91 7250016902<br/>Powered by OrinaTech
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <div><strong id="pageTitle" style="font-size:20px">Smart Business Dashboard</strong></div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <span class="pill">STANDALONE DEMO MODE (OFFLINE)</span>
+        <button class="btn" onclick="document.body.classList.toggle('dark')">Light / Dark</button>
+      </div>
+    </div>
+
+    <section id="tab-dashboard">
+      <div class="hero">
+        <div>
+          <h1 style="font-size:26px">Good Morning, Tafjil!</h1>
+          <p style="opacity:.85;font-size:13px;margin-top:6px">Welcome back to PRINT HUB Barhi · All printing, POS billing & retail operations in one place.</p>
+        </div>
+        <button class="btn btn-blue" onclick="showTab('flex',document.querySelectorAll('.nav button')[1])">+ Open Flex Calculator</button>
+      </div>
+      <div class="grid4">
+        <div class="card"><div class="kpi-lbl">Today's Sales</div><div class="kpi-val" style="color:var(--blue)">₹5,520</div></div>
+        <div class="card"><div class="kpi-lbl">Customer Dues (Khata)</div><div class="kpi-val" style="color:var(--red)">₹25,350</div></div>
+        <div class="card"><div class="kpi-lbl">Supplier Dues</div><div class="kpi-val" style="color:#d97706">₹26,100</div></div>
+        <div class="card"><div class="kpi-lbl">Open Print Jobs</div><div class="kpi-val" style="color:var(--pink)">7</div></div>
+      </div>
+      <div class="card">
+        <h3 style="margin-bottom:10px">Recent Bills (Demo Records)</h3>
+        <table>
+          <thead><tr><th>Invoice</th><th>Customer</th><th>Item / Service</th><th>Total</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr><td><code>PH-0009</code></td><td>City Studio</td><td>Flex Banner 6×4 ft (Qty 2)</td><td>₹720</td><td><span class="badge">₹300 due</span></td></tr>
+            <tr><td><code>PH-0008</code></td><td>Lotus Public School</td><td>Visiting Cards (3000)</td><td>₹1,500</td><td><span class="badge">₹300 due</span></td></tr>
+            <tr><td><code>PH-0007</code></td><td>Market Cafe & Bakery</td><td>Digital Printing 12×18</td><td>₹800</td><td><span class="badge" style="color:#059669;background:rgba(16,185,129,.15)">Paid</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-flex" style="display:none">
+      <div class="grid2">
+        <div class="card">
+          <h3>Automatic Flex & Banner Calculator</h3>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;margin-top:8px">
+            <div><label>Width</label><input id="fw" type="number" value="6" oninput="calcFlex()"/></div>
+            <div><label>Height</label><input id="fh" type="number" value="4" oninput="calcFlex()"/></div>
+            <div><label>Unit</label><select id="fu" onchange="calcFlex()"><option value="ft">Feet</option><option value="in">Inches</option><option value="cm">CM</option><option value="m">Meter</option></select></div>
+            <div><label>Qty</label><input id="fq" type="number" value="2" oninput="calcFlex()"/></div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+            <div><label>Rate (₹/sq.ft)</label><input id="fr" type="number" value="15" oninput="calcFlex()"/></div>
+            <div><label>Design (₹)</label><input id="fd" type="number" value="100" oninput="calcFlex()"/></div>
+            <div><label>Install (₹)</label><input id="fi" type="number" value="50" oninput="calcFlex()"/></div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div><label>Discount (₹)</label><input id="fdisc" type="number" value="0" oninput="calcFlex()"/></div>
+            <div><label>GST %</label><select id="fgst" onchange="calcFlex()"><option value="0">0% (Non-GST)</option><option value="5">5%</option><option value="12">12%</option><option value="18">18%</option></select></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Live Calculation Breakdown</h3>
+          <div id="fpreview" style="height:120px;border:1px dashed var(--border);border-radius:14px;background:var(--low);display:flex;align-items:center;justify-content:center;margin:12px 0"></div>
+          <div id="fresult" style="font-size:14px;line-height:1.9"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-kanban" style="display:none">
+      <div class="kanban">
+        <div class="col"><strong>New / Design (3)</strong>
+          <div class="job-card"><strong>PO-101</strong> · City Studio<br/>Flex Banner 6×4 ft</div>
+          <div class="job-card"><strong>PO-105</strong> · Vikram Events<br/>Wedding Cards 250 pcs</div>
+          <div class="job-card"><strong>PO-107</strong> · Kisan Seva<br/>Vinyl 5×3 ft</div>
+        </div>
+        <div class="col"><strong>Waiting Approval (1)</strong>
+          <div class="job-card"><strong>PO-104</strong> · Ganesh Jewellers<br/>LED Glow Board 8×3 ft</div>
+        </div>
+        <div class="col"><strong>Printing / Finishing (2)</strong>
+          <div class="job-card"><strong>PO-102</strong> · Lotus School<br/>Visiting Cards (URGENT)</div>
+          <div class="job-card"><strong>PO-106</strong> · Aarav Coaching<br/>Pamphlet 2000 pcs</div>
+        </div>
+        <div class="col"><strong>Ready (1)</strong>
+          <div class="job-card"><strong>PO-103</strong> · Market Cafe<br/>Digital Posters 32 pcs</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-khata" style="display:none">
+      <div class="card">
+        <h3 style="margin-bottom:10px">Customer Udhaar Khata</h3>
+        <table>
+          <thead><tr><th>Customer</th><th>Mobile</th><th>Due Amount</th><th>Reminder</th></tr></thead>
+          <tbody>
+            <tr><td>Lotus Public School</td><td>+91 9835101002</td><td style="color:var(--red);font-weight:700">₹8,400</td><td><a class="btn btn-green" target="_blank" href="https://wa.me/919835101002?text=Namaste%20Lotus%20School%2C%20PRINT%20HUB%20balance%20is%20%E2%82%B98%2C400.">WhatsApp</a></td></tr>
+            <tr><td>Vikram Events & Tent</td><td>+91 9835101007</td><td style="color:var(--red);font-weight:700">₹6,200</td><td><a class="btn btn-green" target="_blank" href="https://wa.me/919835101007?text=Namaste%20Vikram%20Events%2C%20PRINT%20HUB%20balance%20is%20%E2%82%B96%2C200.">WhatsApp</a></td></tr>
+            <tr><td>Shree Ganesh Jewellers</td><td>+91 9835101004</td><td style="color:var(--red);font-weight:700">₹4,500</td><td><a class="btn btn-green" target="_blank" href="https://wa.me/919835101004?text=Namaste%20Ganesh%20Jewellers%2C%20PRINT%20HUB%20balance%20is%20%E2%82%B94%2C500.">WhatsApp</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-ai" style="display:none">
+      <div class="card">
+        <h3>PRINT HUB AI (Demo Preview — EN / HI / Hinglish)</h3>
+        <div style="display:flex;gap:8px;margin:12px 0">
+          <input id="aiq" placeholder="Aaj kitna sale hua? / Kis customer ka paisa baki hai?" />
+          <button class="btn btn-blue" onclick="askAi()">Ask</button>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px">
+          <button class="btn" onclick="document.getElementById('aiq').value='Aaj kitna sale hua?';askAi()">Aaj kitna sale hua?</button>
+          <button class="btn" onclick="document.getElementById('aiq').value='Kis customer ka paisa baki hai?';askAi()">Kis customer ka paisa baki hai?</button>
+          <button class="btn" onclick="document.getElementById('aiq').value='Kaun sa product khatam hone wala hai?';askAi()">Low stock?</button>
+        </div>
+        <div id="aia" style="padding:14px;border-radius:12px;background:var(--low);border:1px solid var(--border);font-size:13px">Ask a question above to inspect live demo answers!</div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function showTab(id, btn) {
+      document.querySelectorAll('main section').forEach(s => s.style.display = 'none');
+      document.getElementById('tab-' + id).style.display = 'block';
+      document.querySelectorAll('.nav button').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      document.getElementById('pageTitle').textContent = btn ? btn.textContent : 'PRINT HUB';
+    }
+    function calcFlex() {
+      const w = Number(document.getElementById('fw').value)||0;
+      const h = Number(document.getElementById('fh').value)||0;
+      const u = document.getElementById('fu').value;
+      const q = Math.max(1, Number(document.getElementById('fq').value)||1);
+      const r = Number(document.getElementById('fr').value)||0;
+      const d = Number(document.getElementById('fd').value)||0;
+      const ins = Number(document.getElementById('fi').value)||0;
+      const disc = Number(document.getElementById('fdisc').value)||0;
+      const gst = Number(document.getElementById('fgst').value)||0;
+      const conv = v => u==='ft'?v:u==='in'?v/12:u==='cm'?v/30.48:v*3.28084;
+      const wf = conv(w), hf = conv(h);
+      const area = wf * hf * q;
+      const printAmt = area * r;
+      const beforeTax = Math.max(0, printAmt + d + ins - disc);
+      const tax = beforeTax * gst / 100;
+      const final = beforeTax + tax;
+      const scale = Math.min(180/Math.max(.1,wf), 90/Math.max(.1,hf));
+      document.getElementById('fpreview').innerHTML = `<div style="width:${Math.max(50,wf*scale)}px;height:${Math.max(36,hf*scale)}px;border:2px solid #2563EB;border-radius:6px;background:linear-gradient(135deg,rgba(6,182,212,.2),rgba(236,72,153,.15));display:flex;align-items:center;justify-content:center;font-family:monospace;font-size:11px;font-weight:700">${wf.toFixed(1)}×${hf.toFixed(1)} ft</div>`;
+      document.getElementById('fresult').innerHTML = `Total Area: <strong>${area.toFixed(2)} sq.ft</strong><br/>Printing: ₹${printAmt.toFixed(2)}<br/>Extra Charges: ₹${(d+ins).toFixed(2)}<br/>Before Tax: <strong>₹${beforeTax.toFixed(2)}</strong><br/>GST (${gst}%): ₹${tax.toFixed(2)}<br/><div style="font-size:24px;font-weight:800;color:#2563EB;margin-top:8px">Final Amount: ₹${final.toFixed(2)}</div>`;
+    }
+    function askAi() {
+      const q = (document.getElementById('aiq').value||'').toLowerCase();
+      let ans = 'ACTUAL DEMO DATA: Ask about today sales, customer dues (baki), or low stock items.';
+      if (/sale|bik/.test(q)) ans = 'ACTUAL DEMO DATA: Aaj kul 4 bills bane hain, total sale ₹5,520 hai (Collected ₹4,920, Due ₹600).';
+      else if (/baki|due|udhaar/.test(q)) ans = 'ACTUAL DEMO DATA: Kul ₹25,350 udhaar baki hai — Lotus School (₹8,400), Vikram Events (₹6,200), Shree Ganesh Jewellers (₹4,500).';
+      else if (/stock|khatam/.test(q)) ans = 'ACTUAL DEMO DATA + SUGGESTION: 2 items low stock — A4 Copier Paper (4 reams left, min 15), Heavy Packing Tape (3 pcs left, min 10).';
+      document.getElementById('aia').textContent = ans;
+    }
+    calcFlex();
+  </script>
+</body>
+</html>

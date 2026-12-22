@@ -1,0 +1,201 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Camera, Download, Eye, Plus, Search } from 'lucide-react';
+import * as XLSX from 'xlsx';
+import { formatINR } from '@/lib/format';
+import { downloadCsv, downloadExcel, downloadPdfTable } from '@/lib/export';
+import { optimizeImageForUpload } from '@/lib/image-optimize';
+import { useApp } from '@/components/providers/AppProvider';
+import { Badge, Button, Card, Input, PageHeader } from '@/components/ui/primitives';
+import { ImportMenu } from '@/components/inventory/ImportMenu';
+
+export default function ProductsPage() {
+  const { toast, hasPerm, selectedBranchId } = useApp();
+  const [products, setProducts] = useState<Array<Record<string, unknown>>>([]);
+  const [canSeeCost, setCanSeeCost] = useState(false);
+  const [q, setQ] = useState('');
+
+  const load = async () => {
+    const qs = new URLSearchParams();
+    if (q) qs.set('q', q);
+    if (selectedBranchId) qs.set('branchId', selectedBranchId);
+    const res = await fetch(`/api/products?${qs.toString()}`);
+    const d = await res.json();
+    setProducts(d.products || []);
+    setCanSeeCost(Boolean(d.canSeeCost));
+  };
+
+  useEffect(() => { load(); }, [selectedBranchId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf);
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const json = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws);
+    const rows = json.map((r) => ({
+      sku: String(r.SKU || r.sku || ''),
+      name: String(r.Name || r.name || ''),
+      barcode: String(r.Barcode || r.barcode || ''),
+      brand: String(r.Brand || r.brand || ''),
+      hsnCode: String(r.HSN || r.hsnCode || ''),
+      purchasePrice: Number(r.PurchasePrice || r.purchasePrice || 0),
+      mrp: Number(r.MRP || r.mrp || 0),
+      sellingPrice: Number(r.SellingPrice || r.sellingPrice || 0),
+      openingStock: Number(r.Stock || r.openingStock || 0),
+      unit: String(r.Unit || r.unit || 'pcs'),
+      gstRate: Number(r.GST || r.gstRate || 0),
+    }));
+    const res = await fetch('/api/products/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rows, branchId: selectedBranchId || undefined }),
+    });
+    const d = await res.json();
+    if (!res.ok) return toast({ title: d.error, tone: 'error' });
+    toast({ title: `Imported ${d.imported} product(s)!`, tone: 'success' });
+    load();
+  };
+
+  const handlePhotoUpload = async (productId: string, file: File) => {
+    try {
+      const opt = await optimizeImageForUpload(file, 800, 0.82);
+      const fd = new FormData();
+      fd.append('file', opt.blob, 'product.webp');
+      fd.append('productId', productId);
+      const res = await fetch('/api/products/media', { method: 'POST', body: fd });
+      const d = await res.json();
+      if (!res.ok) return toast({ title: d.error, tone: 'error' });
+      toast({ title: 'Photo optimized & updated!', description: `${opt.originalKb} KB → ${opt.optimizedKb} KB`, tone: 'success' });
+      load();
+    } catch (err) {
+      toast({ title: err instanceof Error ? err.message : 'Upload failed', tone: 'error' });
+    }
+  };
+
+  const headers = ['SKU', 'Barcode', 'Name', 'Brand', 'MRP (₹)', 'Retail (₹)', 'Wholesale (₹)', 'Stock', 'Unit', 'GST %'];
+  const exportRows = products.map((p) => [
+    String(p.sku), String(p.barcode || ''), String(p.name), String(p.brand || ''), Number(p.mrp_paise) / 100,
+    Number(p.selling_price_paise) / 100, Number(p.wholesale_price_paise) / 100, Number(p.current_stock), String(p.unit), Number(p.gst_rate),
+  ]);
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="Retail Products"
+        subtitle="Bulk stock updates, compressed product photos, PDF/Excel/CSV export — optimized for Web & Mobile"
+        actions={
+          <>
+            {hasPerm('manage_inventory') && (
+              <ImportMenu onQuickFileChange={handleImport} />
+            )}
+            <Button variant="outline" size="sm" onClick={() => downloadCsv('printhub-products', headers, exportRows)}><Download className="h-3.5 w-3.5" /> CSV</Button>
+            <Button variant="outline" size="sm" onClick={() => downloadExcel('printhub-products', 'Products', headers, exportRows)}>Excel</Button>
+            <Button variant="outline" size="sm" onClick={() => downloadPdfTable('printhub-products', 'Products Catalog', 'All Types of Printing Solutions | PRINT HUB', headers, exportRows)}>PDF</Button>
+            {hasPerm('manage_inventory') && (
+              <Link href="/products/new"><Button size="sm"><Plus className="h-4 w-4" /> Add Product</Button></Link>
+            )}
+          </>
+        }
+      />
+
+      <Card className="p-3.5 flex gap-2.5">
+        <div className="relative flex-1">
+          <Search className="h-4 w-4 text-ink-subtle absolute left-3 top-3" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder="Search name, SKU, barcode or brand..." className="pl-9" />
+        </div>
+        <Button variant="outline" onClick={load}>Search</Button>
+      </Card>
+
+      {/* Desktop Table */}
+      <Card className="hidden md:block overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-surface-low border-b border-surface-border text-[11px] uppercase tracking-wider text-ink-subtle">
+              <tr>
+                <th className="py-3 px-4 text-left">Product</th>
+                <th className="py-3 px-4 text-left">SKU / Barcode</th>
+                {canSeeCost && <th className="py-3 px-4 text-right">Cost</th>}
+                <th className="py-3 px-4 text-right">MRP</th>
+                <th className="py-3 px-4 text-right">Selling</th>
+                <th className="py-3 px-4 text-right">Stock</th>
+                <th className="py-3 px-4 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-surface-border">
+              {products.map((p) => {
+                const st = Number(p.current_stock || 0);
+                const low = st <= Number(p.min_stock || 5);
+                return (
+                  <tr key={String(p.id)} className="hover:bg-surface-low/60">
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-3">
+                        <label className="relative h-11 w-11 rounded-xl overflow-hidden border border-surface-border bg-surface-high shrink-0 cursor-pointer group" title="Upload optimized photo">
+                          {p.image_url ? (
+                            <img src={String(p.image_url)} alt={String(p.name)} className="w-full h-full object-cover" />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center text-[10px] font-mono font-bold text-ink-subtle">{String(p.sku).slice(0, 4)}</div>
+                          )}
+                          <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity">
+                            <Camera className="h-3.5 w-3.5" />
+                          </span>
+                          <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handlePhotoUpload(String(p.id), f); }} />
+                        </label>
+                        <div>
+                          <div className="font-semibold text-ink">{String(p.name)}</div>
+                          <div className="text-[11px] text-ink-subtle">{String(p.category_name || 'General')} · {String(p.brand || '')}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 font-mono text-xs text-ink-muted">
+                      <div>{String(p.sku)}</div>
+                      <div className="text-[10px] text-ink-subtle">{String(p.barcode || '')}</div>
+                    </td>
+                    {canSeeCost && <td className="py-3 px-4 text-right font-mono text-xs text-ink-muted">{formatINR(Number(p.cost_price_paise))}</td>}
+                    <td className="py-3 px-4 text-right font-mono text-xs text-ink-subtle line-through">{formatINR(Number(p.mrp_paise))}</td>
+                    <td className="py-3 px-4 text-right font-mono font-bold text-emerald-green">{formatINR(Number(p.selling_price_paise))}</td>
+                    <td className="py-3 px-4 text-right"><Badge tone={low ? 'red' : 'green'}>{st} {String(p.unit)}</Badge></td>
+                    <td className="py-3 px-4 text-right">
+                      <Link href={`/products/${p.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Details</Button></Link>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {/* Mobile Touch Cards */}
+      <div className="md:hidden grid grid-cols-1 gap-3">
+        {products.map((p) => {
+          const st = Number(p.current_stock || 0);
+          const low = st <= Number(p.min_stock || 5);
+          return (
+            <Card key={String(p.id)} className="p-3.5 flex items-center gap-3">
+              <label className="relative h-16 w-16 rounded-2xl overflow-hidden border border-surface-border bg-surface-high shrink-0 cursor-pointer">
+                {p.image_url ? (
+                  <img src={String(p.image_url)} alt={String(p.name)} className="w-full h-full object-cover" />
+                ) : (
+                  <Camera className="h-5 w-5 m-5 text-ink-subtle" />
+                )}
+                <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handlePhotoUpload(String(p.id), f); }} />
+              </label>
+              <div className="flex-1 min-w-0">
+                <Link href={`/products/${p.id}`} className="font-bold text-sm text-ink truncate block">{String(p.name)}</Link>
+                <div className="text-[11px] font-mono text-ink-subtle">{String(p.sku)}</div>
+                <div className="flex items-center justify-between mt-1.5">
+                  <span className="font-mono font-bold text-sm text-emerald-green">{formatINR(Number(p.selling_price_paise))}</span>
+                  <Badge tone={low ? 'red' : 'green'}>{st} {String(p.unit)}</Badge>
+                </div>
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

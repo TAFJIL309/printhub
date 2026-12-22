@@ -1,0 +1,255 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+// Point local SQLite DB to an isolated temp folder for tests
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'printhub-erp-test-'));
+process.env.LOCAL_DB_DIR = tmpDir;
+
+const { toPaise, fromPaise, formatINR, calculateFlexQuote, amountInIndianWords } = await import('../src/lib/format.ts');
+const { getDb } = await import('../src/lib/db/index.ts');
+const { wrapSqliteAsAsync } = await import('../src/lib/db/adapter.ts');
+const { translateSqliteToPostgres } = await import('../src/lib/db/postgres.ts');
+const { completeSaleAtomic, receivePurchaseAtomic, processSalesReturnAtomic } = await import('../src/lib/db/transactions.ts');
+const { getBalanceSheet, getTrialBalance, getProfitAndLoss } = await import('../src/lib/db/accounting.ts');
+const { answerBusinessQuery } = await import('../src/lib/ai-engine.ts');
+
+test('Currency math uses exact integer paise & Indian formatting', () => {
+  assert.equal(toPaise(1245.5), 124550);
+  assert.equal(fromPaise(124550), 1245.5);
+  assert.equal(formatINR(12450000), '₹1,24,500');
+  assert.equal(amountInIndianWords(87000), 'Rupees Eight Hundred Seventy Only');
+  assert.equal(amountInIndianWords(12500000), 'Rupees One Lakh Twenty Five Thousand Only');
+});
+
+test('Automatic Flex Calculator matches specification example exactly', () => {
+  const res = calculateFlexQuote({
+    width: 6,
+    height: 4,
+    unit: 'ft',
+    qty: 2,
+    ratePerSqFtRupees: 15,
+    designChargesRupees: 100,
+    installationChargesRupees: 50,
+    gstPercent: 0,
+  });
+  assert.equal(res.totalAreaSqFt, 48);
+  assert.equal(res.printingAmountPaise, 72000);
+  assert.equal(res.additionalChargesPaise, 15000);
+  assert.equal(res.finalAmountPaise, 87000);
+});
+
+test('Flex Calculator converts inches, cm & meters cleanly', () => {
+  const inCalc = calculateFlexQuote({ width: 72, height: 48, unit: 'in', qty: 1, ratePerSqFtRupees: 10 });
+  assert.equal(inCalc.widthFt, 6);
+  assert.equal(inCalc.heightFt, 4);
+  assert.equal(inCalc.totalAreaSqFt, 24);
+});
+
+test('PostgreSQL SQL translator converts SQLite idioms & booleans cleanly', () => {
+  const ins = translateSqliteToPostgres(
+    'INSERT OR IGNORE INTO users (id, name, is_owner, is_active) VALUES (?, ?, ?, 1)',
+    ['u1', 'Tafjil', 0]
+  );
+  assert.match(ins.sql, /^INSERT INTO users/);
+  assert.match(ins.sql, /ON CONFLICT DO NOTHING$/);
+  assert.match(ins.sql, /\$1, \$2, \$3, TRUE/);
+  assert.equal(ins.params[2], false);
+
+  const upd = translateSqliteToPostgres(
+    "UPDATE sales SET is_gst_invoice = ?, updated_at = datetime('now') WHERE id = ? AND date(sale_date) = date(?)",
+    [1, 's1', '2026-12-21']
+  );
+  assert.equal(upd.params[0], true);
+  assert.match(upd.sql, /now\(\)/);
+  assert.match(upd.sql, /\(sale_date\)::date = \(\$3\)::date/);
+
+  const strf = translateSqliteToPostgres(
+    "SELECT GROUP_CONCAT(name, ', ') FROM expenses WHERE strftime('%Y-%m', expense_date) = ? AND amount_paise = MAX(0, amount_paise - ?)",
+    ['2026-12', 100]
+  );
+  assert.match(strf.sql, /STRING_AGG/);
+  assert.match(strf.sql, /to_char\(\(expense_date\)::timestamptz, 'YYYY-MM'\)/);
+  assert.match(strf.sql, /GREATEST\(0,/);
+
+  const si = translateSqliteToPostgres('INSERT INTO sale_items (id, metadata_json) VALUES (?, ?)', ['i1', '{}']);
+  assert.match(si.sql, /\(id, metadata\)/);
+});
+
+test('Demo and Production workspaces are strictly isolated SQLite files', () => {
+  const demoDb = getDb('demo');
+  const prodDb = getDb('production');
+  const demoSales = demoDb.prepare('SELECT COUNT(*) AS c FROM sales').get().c;
+  const prodSales = prodDb.prepare('SELECT COUNT(*) AS c FROM sales').get().c;
+  assert.ok(demoSales >= 10, 'Demo DB should contain realistic seed sales');
+  assert.equal(prodSales, 0, 'Production DB must start completely empty');
+});
+
+test('Demo seeded double-entry Trial Balance & Balance Sheet balance exactly', async () => {
+  const db = wrapSqliteAsAsync(getDb('demo'), 'demo');
+  const tb = await getTrialBalance(db, 'demo-biz-0001');
+  assert.equal(tb.isBalanced, true, `Trial balance mismatch: dr=${tb.totalDebitPaise}, cr=${tb.totalCreditPaise}`);
+  const bs = await getBalanceSheet(db, 'demo-biz-0001');
+  assert.equal(bs.isBalanced, true, 'Balance sheet must balance (Assets = Liabilities + Equity + Profit)');
+});
+
+test('Atomic POS sale deducts stock, updates khata, posts balanced journal & blocks duplicates', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+  const prodBefore = rawDb.prepare("SELECT qty_on_hand FROM inventory WHERE branch_id = 'demo-br-barhi' AND item_id = 'demo-p-3'").get().qty_on_hand;
+  const custBefore = rawDb.prepare("SELECT outstanding_paise FROM customers WHERE id = 'demo-c-1'").get().outstanding_paise;
+
+  const payload = {
+    businessId: 'demo-biz-0001',
+    branchId: 'demo-br-barhi',
+    customerId: 'demo-c-1',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isGstInvoice: false,
+    taxInclusive: false,
+    overallDiscountRupees: 0,
+    overallDiscountPercent: 0,
+    deliveryChargeRupees: 0,
+    designChargeRupees: 100,
+    installationChargeRupees: 0,
+    additionalChargesRupees: 0,
+    applyRoundOff: true,
+    idempotencyKey: 'test-sale-idemp-001',
+    createPrintJob: true,
+    items: [
+      { itemType: 'product', itemId: 'demo-p-3', itemName: 'Glossy Photo Paper', qty: 2, unitPriceRupees: 210, discountRupees: 0, taxRate: 0 },
+      { itemType: 'service', itemId: 'demo-srv-001', itemName: 'Flex Banner 6×4 ft', widthFt: 6, heightFt: 4, areaSqFt: 24, qty: 1, unitPriceRupees: 15, discountRupees: 0, taxRate: 0 },
+    ],
+    payments: [{ method: 'cash', amountRupees: 500 }],
+  };
+
+  const sale1 = await completeSaleAtomic(db, payload);
+  assert.equal(sale1.grandTotalPaise, (420 + 360 + 100) * 100);
+  assert.equal(sale1.paidPaise, 50000);
+  assert.equal(sale1.duePaise, 38000);
+  assert.ok(sale1.printOrderNumber, 'Should auto-create print job for service line');
+
+  const saleDup = await completeSaleAtomic(db, payload);
+  assert.equal(saleDup.duplicatePrevented, true);
+  assert.equal(saleDup.invoiceNumber, sale1.invoiceNumber);
+
+  const prodAfter = rawDb.prepare("SELECT qty_on_hand FROM inventory WHERE branch_id = 'demo-br-barhi' AND item_id = 'demo-p-3'").get().qty_on_hand;
+  assert.equal(prodAfter, prodBefore - 2);
+
+  const custAfter = rawDb.prepare("SELECT outstanding_paise FROM customers WHERE id = 'demo-c-1'").get().outstanding_paise;
+  assert.equal(custAfter, custBefore + 38000);
+
+  const tb = await getTrialBalance(db, 'demo-biz-0001');
+  assert.equal(tb.isBalanced, true);
+});
+
+test('Negative inventory is prevented during POS sale', async () => {
+  const db = wrapSqliteAsAsync(getDb('demo'), 'demo');
+  await assert.rejects(
+    async () => {
+      await completeSaleAtomic(db, {
+        businessId: 'demo-biz-0001',
+        branchId: 'demo-br-barhi',
+        customerId: 'demo-c-1',
+        userId: 'demo-u-owner',
+        userName: 'Tafjil',
+        isGstInvoice: false,
+        taxInclusive: false,
+        overallDiscountRupees: 0,
+        overallDiscountPercent: 0,
+        deliveryChargeRupees: 0,
+        designChargeRupees: 0,
+        installationChargeRupees: 0,
+        additionalChargesRupees: 0,
+        applyRoundOff: true,
+        idempotencyKey: 'test-neg-stock-001',
+        items: [{ itemType: 'product', itemId: 'demo-p-7', itemName: 'Heavy Packing Tape', qty: 999, unitPriceRupees: 45 }],
+        payments: [],
+      });
+    },
+    /Insufficient stock/
+  );
+});
+
+test('Purchase receipt debits Inventory Asset (NOT Operating Expenses) & updates stock', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+  const expBefore = (await getProfitAndLoss(db, 'demo-biz-0001')).operatingExpensesPaise;
+  const qtyBefore = rawDb.prepare("SELECT qty_on_hand FROM inventory WHERE branch_id = 'demo-br-barhi' AND item_id = 'demo-p-1'").get().qty_on_hand;
+
+  await receivePurchaseAtomic(db, {
+    businessId: 'demo-biz-0001',
+    branchId: 'demo-br-barhi',
+    supplierId: 'demo-sup-2',
+    invoiceNumber: 'TEST-PUR-100',
+    purchaseDate: '2026-12-20',
+    discountRupees: 0,
+    transportRupees: 0,
+    otherChargesRupees: 0,
+    paidRupees: 1000,
+    paymentMode: 'cash',
+    status: 'received',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    items: [{ itemType: 'product', itemId: 'demo-p-1', itemName: 'A4 Copier Paper', qty: 20, unitPriceRupees: 200, discountRupees: 0, taxRate: 0 }],
+  });
+
+  const qtyAfter = rawDb.prepare("SELECT qty_on_hand FROM inventory WHERE branch_id = 'demo-br-barhi' AND item_id = 'demo-p-1'").get().qty_on_hand;
+  assert.equal(qtyAfter, qtyBefore + 20);
+  const expAfter = (await getProfitAndLoss(db, 'demo-biz-0001')).operatingExpensesPaise;
+  assert.equal(expAfter, expBefore, 'Inventory purchase must NOT be double-counted as an operating expense');
+  assert.equal((await getTrialBalance(db, 'demo-biz-0001')).isBalanced, true);
+});
+
+test('Sales return enforces max-qty cap & routes damaged stock separately', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+  const sale = rawDb.prepare("SELECT id FROM sales WHERE idempotency_key = 'test-sale-idemp-001'").get();
+  const saleItem = rawDb.prepare("SELECT id FROM sale_items WHERE sale_id = ? AND item_type = 'product'").get(sale.id);
+  const sellableBefore = rawDb.prepare("SELECT qty_on_hand, qty_damaged FROM inventory WHERE branch_id = 'demo-br-barhi' AND item_id = 'demo-p-3'").get();
+
+  await assert.rejects(
+    async () => {
+      await processSalesReturnAtomic(db, {
+        businessId: 'demo-biz-0001',
+        saleId: sale.id,
+        reason: 'Too many',
+        refundMethod: 'ledger_credit',
+        userId: 'demo-u-owner',
+        userName: 'Tafjil',
+        items: [{ saleItemId: saleItem.id, qty: 5, isDamaged: false }],
+      });
+    },
+    /Cannot return/
+  );
+
+  await processSalesReturnAtomic(db, {
+    businessId: 'demo-biz-0001',
+    saleId: sale.id,
+    reason: 'Corner bent',
+    refundMethod: 'ledger_credit',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    items: [{ saleItemId: saleItem.id, qty: 1, isDamaged: true }],
+  });
+
+  const sellableAfter = rawDb.prepare("SELECT qty_on_hand, qty_damaged FROM inventory WHERE branch_id = 'demo-br-barhi' AND item_id = 'demo-p-3'").get();
+  assert.equal(sellableAfter.qty_on_hand, sellableBefore.qty_on_hand);
+  assert.equal(sellableAfter.qty_damaged, sellableBefore.qty_damaged + 1);
+  assert.equal((await getTrialBalance(db, 'demo-biz-0001')).isBalanced, true);
+});
+
+test('PRINT HUB AI answers Hinglish queries & distinguishes actual vs forecast + RBAC profit check', async () => {
+  const db = wrapSqliteAsAsync(getDb('demo'), 'demo');
+  const salesAns = await answerBusinessQuery(db, 'demo-biz-0001', 'Aaj kitna sale hua?', true);
+  assert.equal(salesAns.languageDetected, 'hinglish');
+  assert.equal(salesAns.dataType, 'actual');
+
+  const forecastAns = await answerBusinessQuery(db, 'demo-biz-0001', 'Forecast next 7 days sales', true);
+  assert.equal(forecastAns.dataType, 'forecast');
+
+  const deniedProfit = await answerBusinessQuery(db, 'demo-biz-0001', 'Aaj ka profit kitna hai?', false);
+  assert.match(deniedProfit.answer, /Access Restricted/);
+});

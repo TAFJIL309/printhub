@@ -1,0 +1,35 @@
+{
+  "name": "PRINT HUB – Smart ERP Pro",
+  "short_name": "PRINT HUB",
+  "description": "All Types of Printing Solutions — ERP, POS Billing & Shop Management System",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#F5F7FC",
+  "theme_color": "#2563EB",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "POS Billing",
+      "short_name": "New Bill",
+      "url": "/pos"
+    },
+    {
+      "name": "Flex Calculator",
+      "short_name": "Flex Calc",
+      "url": "/flex-calculator"
+    },
+    {
+      "name": "Print Orders",
+      "short_name": "Orders",
+      "url": "/orders"
+    }
+  ]
+}

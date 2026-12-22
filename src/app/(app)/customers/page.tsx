@@ -1,0 +1,154 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { Eye, MessageCircle, Plus, Search, Wallet } from 'lucide-react';
+import { buildWhatsAppLink, formatINR } from '@/lib/format';
+import { useApp } from '@/components/providers/AppProvider';
+import { Badge, Button, Card, Input, Label, Modal, NumericInput, PageHeader, Select } from '@/components/ui/primitives';
+
+export default function CustomersPage() {
+  const { toast } = useApp();
+  const [customers, setCustomers] = useState<Array<Record<string, unknown>>>([]);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({
+    name: '', mobile: '', whatsapp: '', email: '', address: '', businessName: '',
+    gstin: '', category: 'retail', creditLimitRupees: 15000, openingBalanceRupees: 0, notes: '',
+  });
+
+  const load = () => fetch(`/api/customers?q=${encodeURIComponent(q)}`).then((r) => r.json()).then((d) => setCustomers(d.customers || []));
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch('/api/customers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+    const d = await res.json();
+    if (!res.ok) return toast({ title: d.error, tone: 'error' });
+    toast({ title: 'Customer created!', tone: 'success' });
+    setOpen(false);
+    setForm({ name: '', mobile: '', whatsapp: '', email: '', address: '', businessName: '', gstin: '', category: 'retail', creditLimitRupees: 15000, openingBalanceRupees: 0, notes: '' });
+    load();
+  };
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="Customers & CRM"
+        subtitle="Manage customer profiles, loyalty points, credit limits & digital udhaar accounts"
+        actions={
+          <>
+            <Link href="/khata"><Button variant="outline" size="sm"><Wallet className="h-3.5 w-3.5" /> Digital Khata</Button></Link>
+            <Button size="sm" onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> Add Customer</Button>
+          </>
+        }
+      />
+
+      <Card className="p-3.5 flex gap-2">
+        <div className="relative flex-1">
+          <Search className="h-4 w-4 text-ink-subtle absolute left-3 top-3" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder="Search customer name, mobile or ID..." className="pl-9" />
+        </div>
+        <Button variant="outline" onClick={load}>Search</Button>
+      </Card>
+
+      <Card className="overflow-hidden">
+        <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-surface-low border-b border-surface-border text-[11px] uppercase tracking-wider text-ink-subtle">
+              <tr>
+                <th className="py-3 px-4 text-left">Customer</th>
+                <th className="py-3 px-4 text-left">Category</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Total Business</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Due Balance</th>
+                <th className="py-3 px-4 text-right">Points</th>
+                <th className="py-3 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-surface-border">
+              {customers.map((c) => {
+                const due = Number(c.outstanding_paise || 0);
+                return (
+                  <tr key={String(c.id)} className="hover:bg-surface-low/60">
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-ink">{String(c.name)}</div>
+                      <div className="text-[11px] text-ink-subtle font-mono">{String(c.customer_code)} · {String(c.mobile || 'Walk-in')}</div>
+                    </td>
+                    <td className="py-3 px-4"><Badge tone="blue">{String(c.category)}</Badge></td>
+                    <td className="py-3 px-4 text-right font-mono text-xs whitespace-nowrap">{formatINR(Number(c.total_purchases_paise || 0))}</td>
+                    <td className="py-3 px-4 text-right font-mono font-bold whitespace-nowrap">
+                      <span className={due > 0 ? 'text-danger' : 'text-emerald-green'}>{formatINR(due)}</span>
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono text-xs text-purple">{Number(c.loyalty_points || 0)}</td>
+                    <td className="py-3 px-4 text-right">
+                      <div className="inline-flex gap-1.5">
+                        {due > 0 && Boolean(c.mobile) && (
+                          <a href={buildWhatsAppLink(String(c.mobile), `Namaste ${c.name}, friendly reminder from PRINT HUB Barhi: Your pending balance is ${formatINR(due)}. Contact: +91 7250016902.`)} target="_blank" rel="noreferrer">
+                            <Button size="icon" variant="outline" title="WhatsApp Reminder"><MessageCircle className="h-3.5 w-3.5 text-emerald-green" /></Button>
+                          </a>
+                        )}
+                        <Link href={`/customers/${c.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Profile</Button></Link>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="md:hidden divide-y divide-surface-border">
+          {customers.map((c) => {
+            const due = Number(c.outstanding_paise || 0);
+            return (
+              <div key={String(c.id)} className="p-3.5 space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm text-ink truncate">{String(c.name)}</div>
+                    <div className="text-[11px] font-mono text-ink-subtle">{String(c.customer_code)} · {String(c.mobile || 'Walk-in')}</div>
+                  </div>
+                  <Badge tone="blue">{String(c.category)}</Badge>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <div className="text-xs">
+                    <span className="text-ink-subtle">Due: </span>
+                    <span className={`font-mono font-bold ${due > 0 ? 'text-danger' : 'text-emerald-green'}`}>{formatINR(due)}</span>
+                  </div>
+                  <div className="flex gap-1.5">
+                    {due > 0 && Boolean(c.mobile) && (
+                      <a href={buildWhatsAppLink(String(c.mobile), `Namaste ${c.name}, friendly reminder from PRINT HUB Barhi: Your pending balance is ${formatINR(due)}. Contact: +91 7250016902.`)} target="_blank" rel="noreferrer">
+                        <Button size="icon" variant="outline" className="h-8 w-8"><MessageCircle className="h-3.5 w-3.5 text-emerald-green" /></Button>
+                      </a>
+                    )}
+                    <Link href={`/customers/${c.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Profile</Button></Link>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      <Modal open={open} onClose={() => setOpen(false)} title="Add New Customer">
+        <form onSubmit={handleAdd} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div><Label>Customer Name *</Label><Input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+            <div><Label>Mobile Number</Label><Input value={form.mobile} onChange={(e) => setForm({ ...form, mobile: e.target.value, whatsapp: e.target.value })} /></div>
+            <div><Label>Business Name</Label><Input value={form.businessName} onChange={(e) => setForm({ ...form, businessName: e.target.value })} /></div>
+            <div><Label>Category</Label>
+              <Select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                <option value="retail">Retail</option><option value="corporate">Corporate</option><option value="school">School</option>
+                <option value="agency">Agency</option><option value="wholesale">Wholesale</option>
+              </Select>
+            </div>
+            <div><Label>Credit Limit (₹)</Label><NumericInput min={0} value={form.creditLimitRupees} onValueChange={(v) => setForm({ ...form, creditLimitRupees: v })} /></div>
+            <div><Label>Opening Udhaar (₹)</Label><NumericInput min={0} value={form.openingBalanceRupees} onValueChange={(v) => setForm({ ...form, openingBalanceRupees: v })} /></div>
+            <div><Label>GSTIN</Label><Input value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value })} /></div>
+            <div><Label>Email</Label><Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
+          </div>
+          <div><Label>Address</Label><Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
+          <Button type="submit" className="w-full">Save Customer</Button>
+        </form>
+      </Modal>
+    </div>
+  );
+}

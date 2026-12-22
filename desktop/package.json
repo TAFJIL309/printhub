@@ -1,0 +1,57 @@
+{
+  "name": "print-hub-desktop",
+  "productName": "PRINT HUB ERP",
+  "version": "1.0.0",
+  "description": "PRINT HUB – Smart ERP Pro Windows Desktop App (Safe Cloud Wrapper, Powered by OrinaTech)",
+  "author": "OrinaTech",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build:exe": "electron-builder --win nsis",
+    "build:portable": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^35.2.1",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "in.printhub.erp",
+    "productName": "PRINT HUB ERP",
+    "copyright": "Copyright © 2026 PRINT HUB · Powered by OrinaTech",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "setup.html",
+      "offline.html",
+      "config.json",
+      "build/icon.png"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "PRINT-HUB-ERP-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "PRINT HUB ERP",
+      "uninstallDisplayName": "PRINT HUB – Smart ERP Pro"
+    },
+    "portable": {
+      "artifactName": "PRINT-HUB-ERP-Portable-${version}.exe"
+    }
+  }
+}

@@ -1,0 +1,951 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  CheckCircle2,
+  PauseCircle,
+  Plus,
+  Minus,
+  Printer,
+  QrCode,
+  Ruler,
+  ScanBarcode,
+  Search,
+  ShoppingCart,
+  Trash2,
+  UserPlus,
+  Wallet,
+} from 'lucide-react';
+import { useApp } from '@/components/providers/AppProvider';
+import { buildUpiUri, formatINR, toPaise } from '@/lib/format';
+import { Badge, Button, Card, Input, Label, Modal, NumericInput, PageHeader, Select } from '@/components/ui/primitives';
+import { FlexCalculator, type FlexAddItem } from '@/components/pos/FlexCalculator';
+import { QrCodeImage } from '@/components/common/QrCodeCanvas';
+import { enqueueOfflineBill } from '@/lib/offline-queue';
+
+interface CartItem {
+  key: string;
+  itemType: 'product' | 'service';
+  itemId?: string | null;
+  itemName: string;
+  hsnSac?: string | null;
+  pricingUnit?: string | null;
+  widthFt?: number | null;
+  heightFt?: number | null;
+  areaSqFt?: number | null;
+  qty: number;
+  unitPriceRupees: number;
+  mrpRupees?: number;
+  wholesaleRupees?: number;
+  discountRupees: number;
+  taxRate: number;
+  extraChargesRupees: number;
+  metadata?: Record<string, unknown>;
+}
+
+const PAYMENT_MODES = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'upi', label: 'UPI / QR' },
+  { value: 'bank_transfer', label: 'Bank Transfer' },
+  { value: 'debit_card', label: 'Debit/Credit Card' },
+  { value: 'cheque', label: 'Cheque' },
+  { value: 'credit', label: 'Credit (Udhaar)' },
+] as const;
+
+export default function PosBillingPage() {
+  const router = useRouter();
+  const { branches, selectedBranchId, user, toast } = useApp();
+  const activeBranchId = selectedBranchId || user?.defaultBranchId || branches[0]?.id || '';
+
+  const [tab, setTab] = useState<'products' | 'services'>('products');
+  const [search, setSearch] = useState('');
+  const [products, setProducts] = useState<Array<Record<string, unknown>>>([]);
+  const [services, setServices] = useState<Array<Record<string, unknown>>>([]);
+  const [customers, setCustomers] = useState<Array<Record<string, unknown>>>([]);
+  const [banks, setBanks] = useState<Array<Record<string, unknown>>>([]);
+  const [upis, setUpis] = useState<Array<Record<string, unknown>>>([]);
+  const [heldBills, setHeldBills] = useState<Array<Record<string, unknown>>>([]);
+
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [isGst, setIsGst] = useState(false);
+  const [taxInclusive, setTaxInclusive] = useState(false);
+  const [overallDiscount, setOverallDiscount] = useState(0);
+  const [deliveryCharge, setDeliveryCharge] = useState(0);
+  const [designCharge, setDesignCharge] = useState(0);
+  const [installCharge, setInstallCharge] = useState(0);
+  const [createPrintJob, setCreatePrintJob] = useState(true);
+  const [applyRoundOff, setApplyRoundOff] = useState(true);
+  const [notes, setNotes] = useState('');
+
+  // Payment state
+  const [paymentMode, setPaymentMode] = useState('cash');
+  const [paidInput, setPaidInput] = useState<string>('');
+  const [secondMode, setSecondMode] = useState('upi');
+  const [secondPaidInput, setSecondPaidInput] = useState<string>('');
+  const [selectedBankId, setSelectedBankId] = useState('');
+  const [selectedUpiId, setSelectedUpiId] = useState('');
+  const [txnRef, setTxnRef] = useState('');
+
+  // Modals
+  const [flexOpen, setFlexOpen] = useState(false);
+  const [addCustOpen, setAddCustOpen] = useState(false);
+  const [heldOpen, setHeldOpen] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [newCust, setNewCust] = useState({ name: '', mobile: '', address: '', gstin: '' });
+  const [submitting, setSubmitting] = useState(false);
+  const [idempKey, setIdempKey] = useState(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const holdBillRef = useRef<() => void>(() => undefined);
+  const completeSaleRef = useRef<() => void>(() => undefined);
+
+  const loadServices = useCallback(() => {
+    fetch('/api/services', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => setServices(d.services || []))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    const onPosKey = (e: KeyboardEvent) => {
+      if (e.key === 'F1') {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+      } else if (e.key === 'F2') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      } else if (e.key === 'F4') {
+        e.preventDefault();
+        setFlexOpen(true);
+      } else if (e.key === 'F7') {
+        e.preventDefault();
+        holdBillRef.current();
+      } else if (e.key === 'F9' || (e.ctrlKey && e.key === 'Enter')) {
+        e.preventDefault();
+        completeSaleRef.current();
+      }
+    };
+    window.addEventListener('keydown', onPosKey);
+    return () => window.removeEventListener('keydown', onPosKey);
+  }, []);
+
+  useEffect(() => {
+    const load = async () => {
+      const [pRes, sRes, cRes, payRes, hRes] = await Promise.all([
+        fetch('/api/products'),
+        fetch('/api/services'),
+        fetch('/api/customers'),
+        fetch('/api/payments'),
+        fetch('/api/pos/hold'),
+      ]);
+      const [pD, sD, cD, payD, hD] = await Promise.all([pRes.json(), sRes.json(), cRes.json(), payRes.json(), hRes.json()]);
+      setProducts(pD.products || []);
+      setServices(sD.services || []);
+      const custs = cD.customers || [];
+      setCustomers(custs);
+      if (custs.length > 0 && !selectedCustomerId) {
+        const walkin = custs.find((c: Record<string, unknown>) => c.is_walkin);
+        setSelectedCustomerId(String((walkin || custs[0]).id));
+      }
+      setBanks(payD.bankAccounts || []);
+      setUpis(payD.upiAccounts || []);
+      if (payD.bankAccounts?.[0]) setSelectedBankId(String(payD.bankAccounts[0].id));
+      if (payD.upiAccounts?.[0]) setSelectedUpiId(String(payD.upiAccounts[0].id));
+      setHeldBills(hD.heldBills || []);
+    };
+    load();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return products.filter(
+      (p) => !q || String(p.name).toLowerCase().includes(q) || String(p.sku).toLowerCase().includes(q) || String(p.barcode || '').toLowerCase().includes(q)
+    );
+  }, [products, search]);
+
+  const filteredServices = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return services.filter(
+      (s) => !q || String(s.name).toLowerCase().includes(q) || String(s.category).toLowerCase().includes(q)
+    );
+  }, [services, search]);
+
+  const addProductToCart = (p: Record<string, unknown>) => {
+    const id = String(p.id);
+    setCart((prev) => {
+      const ex = prev.find((x) => x.itemType === 'product' && x.itemId === id);
+      if (ex) {
+        return prev.map((x) => (x.key === ex.key ? { ...x, qty: x.qty + 1 } : x));
+      }
+      return [
+        ...prev,
+        {
+          key: `p-${id}-${Date.now()}`,
+          itemType: 'product',
+          itemId: id,
+          itemName: String(p.name),
+          hsnSac: (p.hsn_code as string) || null,
+          pricingUnit: String(p.unit || 'pcs'),
+          qty: 1,
+          unitPriceRupees: Number(p.selling_price_paise) / 100,
+          mrpRupees: Number(p.mrp_paise) / 100,
+          wholesaleRupees: Number(p.wholesale_price_paise) / 100,
+          discountRupees: 0,
+          taxRate: Number(p.gst_rate || 0),
+          extraChargesRupees: 0,
+        },
+      ];
+    });
+  };
+
+  const addServiceToCart = (s: Record<string, unknown>) => {
+    if (s.is_area_based) {
+      setFlexOpen(true);
+      return;
+    }
+    const id = String(s.id);
+    setCart((prev) => {
+      const ex = prev.find((x) => x.itemType === 'service' && x.itemId === id && !x.areaSqFt);
+      if (ex) {
+        return prev.map((x) => (x.key === ex.key ? { ...x, qty: x.qty + 1 } : x));
+      }
+      return [
+        ...prev,
+        {
+          key: `s-${id}-${Date.now()}`,
+          itemType: 'service',
+          itemId: id,
+          itemName: String(s.name),
+          hsnSac: (s.sac_code as string) || null,
+          pricingUnit: String(s.pricing_unit || 'piece'),
+          qty: 1,
+          unitPriceRupees: Number(s.selling_price_paise) / 100,
+          discountRupees: 0,
+          taxRate: Number(s.gst_rate || 18),
+          extraChargesRupees: 0,
+        },
+      ];
+    });
+  };
+
+  const handleBarcodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== 'Enter' || !search.trim()) return;
+    const match = products.find(
+      (p) => String(p.barcode || '').toLowerCase() === search.trim().toLowerCase() || String(p.sku).toLowerCase() === search.trim().toLowerCase()
+    );
+    if (match) {
+      addProductToCart(match);
+      setSearch('');
+      toast({ title: `Scanned: ${match.name}`, tone: 'info' });
+    }
+  };
+
+  const handleFlexAdd = (item: FlexAddItem) => {
+    setCart((prev) => [
+      ...prev,
+      { key: `flex-${Date.now()}`, ...item },
+    ]);
+    setFlexOpen(false);
+    toast({ title: 'Flex job added to bill!', description: `${item.areaSqFt.toFixed(2)} sq.ft`, tone: 'success' });
+  };
+
+  // Live totals calculated identically to server integer-paise logic
+  const totals = useMemo(() => {
+    let subP = 0;
+    let itemDiscP = 0;
+    let extraP = 0;
+    let taxP = 0;
+
+    for (const it of cart) {
+      const effQty = it.areaSqFt && it.areaSqFt > 0 ? it.areaSqFt : it.qty;
+      const gross = Math.round(effQty * toPaise(it.unitPriceRupees));
+      const disc = Math.min(gross, toPaise(it.discountRupees));
+      const ext = toPaise(it.extraChargesRupees);
+      const net = gross - disc + ext;
+      if (isGst && it.taxRate > 0) {
+        if (taxInclusive) {
+          const base = Math.round(net / (1 + it.taxRate / 100));
+          taxP += net - base;
+        } else {
+          taxP += Math.round((net * it.taxRate) / 100);
+        }
+      }
+      subP += gross;
+      itemDiscP += disc;
+      extraP += ext;
+    }
+
+    const base = subP - itemDiscP + extraP + toPaise(deliveryCharge) + toPaise(designCharge) + toPaise(installCharge);
+    const overDisc = Math.min(base, toPaise(overallDiscount));
+    const afterDisc = Math.max(0, base - overDisc);
+    const unrounded = taxInclusive ? afterDisc : afterDisc + taxP;
+    const grand = applyRoundOff ? Math.round(unrounded / 100) * 100 : unrounded;
+    const roundOff = grand - unrounded;
+    const grandRupees = grand / 100;
+    const paid1Raw = paidInput === '' ? (paymentMode === 'credit' ? 0 : grandRupees) : Number(paidInput);
+    const paid1 = Math.max(0, Math.min(grandRupees, Number.isFinite(paid1Raw) ? paid1Raw : 0));
+    const remainingAfter1Paise = Math.max(0, grand - toPaise(paid1));
+    const isPartialPayment = paymentMode !== 'credit' && grand > 0 && paidInput !== '' && remainingAfter1Paise > 0;
+    const effectiveSecondMode = secondMode === paymentMode ? (paymentMode === 'cash' ? 'upi' : 'cash') : secondMode;
+    const remainingRupees = remainingAfter1Paise / 100;
+    const paid2Raw = !isPartialPayment || effectiveSecondMode === 'credit'
+      ? 0
+      : secondPaidInput === ''
+        ? remainingRupees
+        : Number(secondPaidInput);
+    const paid2 = Math.max(0, Math.min(remainingRupees, Number.isFinite(paid2Raw) ? paid2Raw : 0));
+    const paidTotalPaise = Math.min(grand, toPaise(paid1) + toPaise(paid2));
+    const duePaise = Math.max(0, grand - paidTotalPaise);
+    const upiQrAmountPaise =
+      paymentMode === 'upi' || paymentMode === 'qr'
+        ? toPaise(paid1)
+        : isPartialPayment && effectiveSecondMode === 'upi'
+          ? toPaise(paid2)
+          : 0;
+
+    return {
+      subP,
+      itemDiscP,
+      overDisc,
+      taxP,
+      roundOff,
+      grand,
+      paid1,
+      paid2,
+      remainingAfter1Paise,
+      isPartialPayment,
+      effectiveSecondMode,
+      paidTotalPaise,
+      duePaise,
+      upiQrAmountPaise,
+    };
+  }, [cart, isGst, taxInclusive, overallDiscount, deliveryCharge, designCharge, installCharge, applyRoundOff, paymentMode, paidInput, secondMode, secondPaidInput]);
+
+  const handlePrimaryModeChange = (nextMode: string) => {
+    setPaymentMode(nextMode);
+    if (nextMode === 'credit') {
+      setPaidInput('');
+      setSecondPaidInput('');
+      return;
+    }
+    // Keep 2nd payment mode strictly different from 1st (e.g. UPI on top -> Cash shifts below)
+    if (secondMode === nextMode) {
+      setSecondMode(nextMode === 'cash' ? 'upi' : 'cash');
+      setSecondPaidInput('');
+    }
+  };
+
+  const activeUpi = upis.find((u) => u.id === selectedUpiId);
+  const upiUri = activeUpi && totals.upiQrAmountPaise > 0
+    ? buildUpiUri({
+        upiId: String(activeUpi.upi_id),
+        payeeName: String(activeUpi.payee_name),
+        amountPaise: totals.upiQrAmountPaise,
+        note: 'PRINT HUB POS Bill',
+      })
+    : '';
+
+  const handleQuickAddCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch('/api/customers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(newCust),
+    });
+    const d = await res.json();
+    if (!res.ok) return toast({ title: d.error, tone: 'error' });
+    setCustomers((prev) => [d.customer, ...prev]);
+    setSelectedCustomerId(d.id);
+    setNewCust({ name: '', mobile: '', address: '', gstin: '' });
+    setAddCustOpen(false);
+    toast({ title: 'Customer added & selected!', tone: 'success' });
+  };
+
+  const handleHoldBill = async () => {
+    if (cart.length === 0) return;
+    const label = `${selectedCustomer?.name || 'Walk-in'} · ${formatINR(totals.grand)}`;
+    const res = await fetch('/api/pos/hold', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ branchId: activeBranchId, label, payload: { cart, selectedCustomerId, isGst, overallDiscount, notes } }),
+    });
+    const d = await res.json();
+    if (res.ok) {
+      setHeldBills((prev) => [{ id: d.id, label, payload: { cart, selectedCustomerId, isGst, overallDiscount, notes } }, ...prev]);
+      setCart([]);
+      toast({ title: 'Bill held safely!', description: 'Resume anytime from Held Bills.', tone: 'info' });
+    }
+  };
+
+  const handleCompleteSale = async () => {
+    if (cart.length === 0) return toast({ title: 'Add at least one product or printing service.', tone: 'warning' });
+    if (!selectedCustomerId || !activeBranchId) return toast({ title: 'Select customer and branch.', tone: 'warning' });
+
+    const payments = [];
+    if (paymentMode !== 'credit' && totals.paid1 > 0) {
+      payments.push({
+        method: paymentMode,
+        amountRupees: totals.paid1,
+        referenceNumber: ['upi', 'bank_transfer', 'cheque', 'debit_card'].includes(paymentMode) ? txnRef || undefined : undefined,
+        bankAccountId: paymentMode === 'bank_transfer' ? selectedBankId || null : null,
+        upiAccountId: paymentMode === 'upi' ? selectedUpiId || null : null,
+      });
+    }
+    if (totals.isPartialPayment && totals.effectiveSecondMode !== 'credit' && totals.paid2 > 0) {
+      payments.push({
+        method: totals.effectiveSecondMode,
+        amountRupees: totals.paid2,
+        referenceNumber: ['upi', 'bank_transfer', 'cheque', 'debit_card'].includes(totals.effectiveSecondMode) ? txnRef || undefined : undefined,
+        bankAccountId: totals.effectiveSecondMode === 'bank_transfer' ? selectedBankId || null : null,
+        upiAccountId: totals.effectiveSecondMode === 'upi' ? selectedUpiId || null : null,
+      });
+    }
+
+    const payload = {
+      branchId: activeBranchId,
+      customerId: selectedCustomerId,
+      isGstInvoice: isGst,
+      taxInclusive,
+      overallDiscountRupees: overallDiscount,
+      overallDiscountPercent: 0,
+      deliveryChargeRupees: deliveryCharge,
+      designChargeRupees: designCharge,
+      installationChargeRupees: installCharge,
+      additionalChargesRupees: 0,
+      applyRoundOff,
+      notes,
+      idempotencyKey: idempKey,
+      bankAccountId: selectedBankId || null,
+      upiAccountId: selectedUpiId || null,
+      createPrintJob,
+      items: cart.map(({ key: _k, mrpRupees: _m, wholesaleRupees: _w, ...rest }) => rest),
+      payments,
+    };
+
+    setSubmitting(true);
+    try {
+      if (!navigator.onLine) {
+        enqueueOfflineBill({
+          idempotencyKey: idempKey,
+          queuedAt: new Date().toISOString(),
+          customerName: String(selectedCustomer?.name || 'Walk-in'),
+          totalRupees: totals.grand / 100,
+          payload,
+          status: 'queued',
+        });
+        setCart([]);
+        setIdempKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+        toast({ title: 'Queued Offline', description: 'Will sync automatically when connection returns.', tone: 'warning' });
+        return;
+      }
+
+      const res = await fetch('/api/pos/sale', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        toast({ title: 'Billing Error', description: d.error, tone: 'error' });
+        return;
+      }
+      toast({
+        title: `Invoice ${d.invoiceNumber} Completed!`,
+        description: `Total ${formatINR(d.grandTotalPaise)}${d.printOrderNumber ? ` · Job ${d.printOrderNumber} created` : ''}`,
+        tone: 'success',
+      });
+      setCart([]);
+      setPaidInput('');
+      setSecondPaidInput('');
+      setOverallDiscount(0);
+      setDeliveryCharge(0);
+      setDesignCharge(0);
+      setInstallCharge(0);
+      setIdempKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+      router.push(`/invoices/${d.saleId}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  holdBillRef.current = handleHoldBill;
+  completeSaleRef.current = handleCompleteSale;
+
+  const renderCartPanel = () => (
+    <div className="flex flex-col h-full">
+      {/* Customer selector */}
+      <div className="p-4 border-b border-surface-border space-y-2.5">
+        <div className="flex items-center gap-2">
+          <Select value={selectedCustomerId} onChange={(e) => setSelectedCustomerId(e.target.value)} className="h-9 text-xs flex-1">
+            {customers.map((c) => (
+              <option key={String(c.id)} value={String(c.id)}>
+                {String(c.name)} {c.mobile ? `(${c.mobile})` : ''}
+              </option>
+            ))}
+          </Select>
+          <Button size="icon" variant="outline" onClick={() => setAddCustOpen(true)} title="Add new customer">
+            <UserPlus className="h-4 w-4" />
+          </Button>
+        </div>
+        {selectedCustomer && Number(selectedCustomer.outstanding_paise) > 0 && (
+          <div className="text-[11px] font-semibold text-danger bg-red-500/10 rounded-lg px-2.5 py-1 flex justify-between">
+            <span>Previous Khata Balance</span>
+            <span>{formatINR(Number(selectedCustomer.outstanding_paise))}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Cart Items */}
+      <div className="flex-1 overflow-y-auto p-3 space-y-2 min-h-[180px] max-h-[340px]">
+        {cart.length === 0 ? (
+          <div className="text-center py-10 text-xs text-ink-subtle">
+            <ShoppingCart className="h-8 w-8 mx-auto mb-2 opacity-40" />
+            Add retail products, print services, or launch the Flex Calculator.
+          </div>
+        ) : (
+          cart.map((it) => {
+            const effQty = it.areaSqFt && it.areaSqFt > 0 ? it.areaSqFt : it.qty;
+            const lineAmt = Math.round(effQty * toPaise(it.unitPriceRupees)) - toPaise(it.discountRupees) + toPaise(it.extraChargesRupees);
+            return (
+              <div key={it.key} className="p-2.5 rounded-xl bg-surface-low border border-surface-border space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-ink truncate">{it.itemName}</div>
+                    <div className="text-[10px] text-ink-subtle font-mono">
+                      {it.areaSqFt ? `${it.areaSqFt} sq.ft × ₹${it.unitPriceRupees}` : `${it.pricingUnit || 'pc'}`}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setCart((prev) => prev.filter((x) => x.key !== it.key))}
+                    className="text-ink-subtle hover:text-danger"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() =>
+                        setCart((prev) => prev.map((x) => (x.key === it.key ? { ...x, qty: Math.max(1, x.qty - 1) } : x)))
+                      }
+                      className="h-6 w-6 rounded-md bg-surface-card border border-surface-border flex items-center justify-center"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <NumericInput
+                      min={1}
+                      allowDecimal={false}
+                      value={it.qty}
+                      onValueChange={(v) =>
+                        setCart((prev) => prev.map((x) => (x.key === it.key ? { ...x, qty: Math.max(1, Math.round(v)) } : x)))
+                      }
+                      className="w-12 h-6 px-1 text-center text-xs font-semibold rounded-md"
+                    />
+                    <button
+                      onClick={() =>
+                        setCart((prev) => prev.map((x) => (x.key === it.key ? { ...x, qty: x.qty + 1 } : x)))
+                      }
+                      className="h-6 w-6 rounded-md bg-surface-card border border-surface-border flex items-center justify-center"
+                    >
+                      <Plus className="h-3 w-3" />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-ink-subtle">₹</span>
+                    <NumericInput
+                      min={0}
+                      value={it.unitPriceRupees}
+                      onValueChange={(v) =>
+                        setCart((prev) => prev.map((x) => (x.key === it.key ? { ...x, unitPriceRupees: v } : x)))
+                      }
+                      className="w-16 h-6 px-1.5 text-right text-xs rounded-md"
+                    />
+                    <span className="font-mono text-xs font-bold text-ink min-w-[62px] text-right">
+                      {formatINR(lineAmt)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Pricing & Payment Summary */}
+      <div className="p-4 border-t border-surface-border space-y-3 bg-surface-low/60">
+        <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={isGst} onChange={(e) => setIsGst(e.target.checked)} className="accent-electric-blue" /> GST Bill
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={createPrintJob} onChange={(e) => setCreatePrintJob(e.target.checked)} className="accent-electric-blue" /> Print Job
+          </label>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={applyRoundOff} onChange={(e) => setApplyRoundOff(e.target.checked)} className="accent-electric-blue" /> Round-off
+          </label>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1.5">
+          <div><Label className="text-[10px] mb-0.5">Disc ₹</Label><NumericInput className="h-8 text-xs px-2" min={0} value={overallDiscount} onValueChange={setOverallDiscount} /></div>
+          <div><Label className="text-[10px] mb-0.5">Design ₹</Label><NumericInput className="h-8 text-xs px-2" min={0} value={designCharge} onValueChange={setDesignCharge} /></div>
+          <div><Label className="text-[10px] mb-0.5">Deliv ₹</Label><NumericInput className="h-8 text-xs px-2" min={0} value={deliveryCharge} onValueChange={setDeliveryCharge} /></div>
+          <div><Label className="text-[10px] mb-0.5">Install ₹</Label><NumericInput className="h-8 text-xs px-2" min={0} value={installCharge} onValueChange={setInstallCharge} /></div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 items-end">
+          <div>
+            <Label className="text-[10px] mb-1">Payment Method</Label>
+            <Select className="h-9 py-0 text-xs" value={paymentMode} onChange={(e) => handlePrimaryModeChange(e.target.value)}>
+              {PAYMENT_MODES.map((m) => (
+                <option key={m.value} value={m.value}>{m.label}</option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <Label className="text-[10px] mb-1">Paid Now (₹)</Label>
+            <NumericInput
+              className="h-9 py-0 text-xs"
+              min={0}
+              max={totals.grand / 100}
+              disabled={paymentMode === 'credit'}
+              placeholder={paymentMode === 'credit' ? '0' : String(totals.grand / 100)}
+              value={paidInput === '' ? 0 : Number(paidInput)}
+              onValueChange={(v) => {
+                if (v === 0 || (totals.grand > 0 && v >= totals.grand / 100)) {
+                  setPaidInput('');
+                  setSecondPaidInput('');
+                } else {
+                  setPaidInput(String(v));
+                }
+              }}
+            />
+          </div>
+        </div>
+
+        {/* Auto-opens ONLY when Paid Now is less than Grand Total */}
+        {totals.isPartialPayment && (
+          <div className="p-2.5 rounded-xl bg-electric-blue/5 dark:bg-cyan/5 border border-electric-blue/25 dark:border-cyan/25 space-y-2">
+            <div className="grid grid-cols-2 gap-2 items-end">
+              <div>
+                <Label className="text-[10px] mb-1 text-electric-blue dark:text-cyan font-semibold">
+                  Remaining {formatINR(totals.remainingAfter1Paise, true)} Via
+                </Label>
+                <Select
+                  className="h-9 py-0 text-xs"
+                  value={totals.effectiveSecondMode}
+                  onChange={(e) => {
+                    setSecondMode(e.target.value);
+                    setSecondPaidInput('');
+                  }}
+                >
+                  {PAYMENT_MODES.filter((m) => m.value !== paymentMode).map((m) => (
+                    <option key={m.value} value={m.value}>{m.label}</option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <Label className="text-[10px] mb-1">
+                  {totals.effectiveSecondMode === 'credit' ? 'Balance Status' : '2nd Amount (₹)'}
+                </Label>
+                {totals.effectiveSecondMode === 'credit' ? (
+                  <div className="h-9 px-3 rounded-[12px] bg-danger/10 border border-danger/30 text-danger text-xs font-bold flex items-center tabular-nums">
+                    Khata Due: {formatINR(totals.remainingAfter1Paise, true)}
+                  </div>
+                ) : (
+                  <NumericInput
+                    className="h-9 py-0 text-xs"
+                    min={0}
+                    max={totals.remainingAfter1Paise / 100}
+                    placeholder={String(totals.remainingAfter1Paise / 100)}
+                    value={totals.paid2}
+                    onValueChange={(v) => {
+                      if (v === 0 || v >= totals.remainingAfter1Paise / 100) {
+                        setSecondPaidInput('');
+                      } else {
+                        setSecondPaidInput(String(v));
+                      }
+                    }}
+                  />
+                )}
+              </div>
+            </div>
+            <div className="flex items-center justify-between text-[10.5px] text-ink-muted tabular-nums">
+              <span>
+                {PAYMENT_MODES.find((m) => m.value === paymentMode)?.label} {formatINR(toPaise(totals.paid1), true)}
+                {totals.effectiveSecondMode !== 'credit' && totals.paid2 > 0
+                  ? ` + ${PAYMENT_MODES.find((m) => m.value === totals.effectiveSecondMode)?.label} ${formatINR(toPaise(totals.paid2), true)}`
+                  : ''}
+              </span>
+              <span className="font-semibold text-ink">
+                Paid: {formatINR(totals.paidTotalPaise, true)}
+              </span>
+            </div>
+          </div>
+        )}
+
+        <Input className="h-8 text-[11px]" placeholder="UPI/Txn Ref (optional)" value={txnRef} onChange={(e) => setTxnRef(e.target.value)} />
+
+        {/* Dynamic UPI QR Preview (Never auto-confirms!) */}
+        {activeUpi && totals.upiQrAmountPaise > 0 && (
+          <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-surface-border">
+            <QrCodeImage value={upiUri} size={64} />
+            <div className="text-[10.5px] leading-snug">
+              <div className="font-bold text-ink flex items-center gap-1">
+                <QrCode className="h-3 w-3 text-electric-blue" /> Scan UPI: {formatINR(totals.upiQrAmountPaise, true)}
+              </div>
+              <div className="text-ink-muted font-mono text-[10px]">{String(activeUpi.upi_id)}</div>
+              <div className="text-ink-subtle mt-0.5">Verify received payment in your bank/UPI app before completing sale.</div>
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-1 text-xs tabular-nums pt-1 border-t border-surface-border">
+          <div className="flex justify-between text-ink-muted"><span>Subtotal</span><span>{formatINR(totals.subP, true)}</span></div>
+          {totals.taxP > 0 && <div className="flex justify-between text-ink-muted"><span>GST (CGST + SGST)</span><span>{formatINR(totals.taxP, true)}</span></div>}
+          <div className="flex justify-between font-display font-extrabold text-xl text-ink pt-1">
+            <span>Grand Total</span>
+            <span className="text-electric-blue dark:text-cyan">{formatINR(totals.grand, true)}</span>
+          </div>
+          {totals.duePaise > 0 && (
+            <div className="flex justify-between text-xs font-bold text-danger">
+              <span>Remaining Due (Khata)</span>
+              <span>{formatINR(totals.duePaise, true)}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="flex gap-2">
+          <Button variant="outline" size="md" onClick={handleHoldBill} title="Hold current bill">
+            <PauseCircle className="h-4 w-4" />
+          </Button>
+          <Button variant="emerald" size="lg" className="flex-1 text-base font-bold shadow-md" disabled={submitting} onClick={handleCompleteSale}>
+            <CheckCircle2 className="h-5 w-5" /> {submitting ? 'Completing...' : 'Complete Sale'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="POS Counter Billing"
+        subtitle="Combine printing services, flex jobs & retail products in one fast atomic invoice"
+        actions={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => setShortcutsOpen(true)} title="View Keyboard Shortcuts (F1)">
+              ⌨️ Shortcuts <span className="text-[10px] bg-surface-high px-1.5 py-0.5 rounded font-mono border">F1</span>
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setHeldOpen(true)} title="Hold Bill (F7)">
+              <PauseCircle className="h-4 w-4" /> Held ({heldBills.length}) <span className="hidden sm:inline text-[10px] opacity-70 font-mono">F7</span>
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => setFlexOpen(true)} title="Flex Calculator (F4)">
+              <Ruler className="h-4 w-4" /> Flex Calculator <span className="hidden sm:inline text-[10px] opacity-70 font-mono">F4</span>
+            </Button>
+          </>
+        }
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left Catalog */}
+        <div className="lg:col-span-7 xl:col-span-8 space-y-4">
+          <Card className="p-3 flex flex-col sm:flex-row gap-2.5">
+            <div className="relative flex-1">
+              <Search className="h-4 w-4 text-ink-subtle absolute left-3 top-3" />
+              <input
+                ref={searchInputRef}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={handleBarcodeEnter}
+                placeholder="Search service, product, SKU or barcode + Enter... (F2)"
+                className="w-full h-10 pl-9 pr-9 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-electric-blue/30 focus:border-electric-blue transition-all"
+              />
+              <ScanBarcode className="h-4 w-4 text-electric-blue absolute right-3 top-3" />
+            </div>
+            <div className="flex rounded-xl bg-surface-high p-1 shrink-0">
+              <button
+                onClick={() => setTab('products')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${tab === 'products' ? 'bg-surface-card text-electric-blue shadow-sm' : 'text-ink-subtle'}`}
+              >
+                Retail Products ({products.length})
+              </button>
+              <button
+                onClick={() => setTab('services')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${tab === 'services' ? 'bg-surface-card text-electric-blue shadow-sm' : 'text-ink-subtle'}`}
+              >
+                <Printer className="h-3.5 w-3.5 inline mr-1" /> Printing Services ({services.length})
+              </button>
+            </div>
+          </Card>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
+            {tab === 'services'
+              ? filteredServices.map((s) => (
+                  <button
+                    key={String(s.id)}
+                    onClick={() => addServiceToCart(s)}
+                    className="text-left group bg-surface-card border border-surface-border dark:border-slate-700/70 rounded-card p-3 hover:border-electric-blue/60 hover:shadow-card-hover hover:-translate-y-0.5 active:scale-[0.98] transition-all flex flex-col justify-between"
+                  >
+                    <div>
+                      {s.image_url ? (
+                        <div className="h-24 rounded-xl overflow-hidden bg-surface-low mb-2.5">
+                          <img src={String(s.image_url)} alt={String(s.name)} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" />
+                        </div>
+                      ) : (
+                        <div className="h-14 rounded-xl bg-gradient-to-br from-cyan/15 via-blue-500/10 to-magenta/15 flex items-center justify-center mb-2.5">
+                          <Printer className="h-6 w-6 text-electric-blue" />
+                        </div>
+                      )}
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-cyan">{String(s.category)}</div>
+                      <div className="text-xs font-bold text-ink mt-0.5 line-clamp-2">{String(s.name)}</div>
+                    </div>
+                    <div className="flex items-center justify-between mt-2 pt-2 border-t border-surface-border">
+                      <span className="font-mono text-xs font-bold text-electric-blue">
+                        {formatINR(Number(s.selling_price_paise))}/{String(s.pricing_unit).replace('_', '.')}
+                      </span>
+                      {Boolean(s.is_area_based) && <Badge tone="cyan">Calc</Badge>}
+                    </div>
+                  </button>
+                ))
+              : filteredProducts.map((p) => {
+                  const st = Number(p.current_stock || 0);
+                  return (
+                    <button
+                      key={String(p.id)}
+                      onClick={() => addProductToCart(p)}
+                      className="text-left group bg-surface-card border border-surface-border dark:border-slate-700/70 rounded-card p-3 hover:border-electric-blue/60 hover:shadow-card-hover hover:-translate-y-0.5 active:scale-[0.98] transition-all flex flex-col justify-between"
+                    >
+                      <div>
+                        {p.image_url ? (
+                          <div className="h-24 rounded-xl overflow-hidden bg-surface-low mb-2.5">
+                            <img src={String(p.image_url)} alt={String(p.name)} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" />
+                          </div>
+                        ) : (
+                          <div className="h-14 rounded-xl bg-surface-high flex items-center justify-center mb-2.5 text-ink-subtle font-mono text-[10px]">
+                            {String(p.sku)}
+                          </div>
+                        )}
+                        <div className="text-xs font-bold text-ink line-clamp-2">{String(p.name)}</div>
+                        <div className="text-[10px] font-mono text-ink-subtle mt-0.5">{String(p.sku)}</div>
+                      </div>
+                      <div className="flex items-center justify-between mt-2 pt-2 border-t border-surface-border">
+                        <span className="font-mono text-xs font-bold text-emerald-green">{formatINR(Number(p.selling_price_paise))}</span>
+                        <Badge tone={st <= Number(p.min_stock) ? 'red' : 'slate'}>
+                          {st} {String(p.unit)}
+                        </Badge>
+                      </div>
+                    </button>
+                  );
+                })}
+          </div>
+        </div>
+
+        {/* Right Desktop Live Cart */}
+        <Card className="hidden lg:flex lg:col-span-5 xl:col-span-4 flex-col sticky top-20 overflow-hidden">
+          <div className="cmyk-bar" />
+          <div className="px-4 py-3 border-b border-surface-border flex items-center justify-between">
+            <span className="font-display font-bold text-sm text-ink flex items-center gap-2">
+              <ShoppingCart className="h-4 w-4 text-electric-blue" /> Live Bill Cart ({cart.length})
+            </span>
+            <span className="text-[10px] font-mono text-ink-subtle">{idempKey.slice(-8)}</span>
+          </div>
+          {renderCartPanel()}
+        </Card>
+      </div>
+
+      {/* Mobile Floating Cart Button */}
+      <button
+        onClick={() => setMobileCartOpen(true)}
+        className="lg:hidden fixed bottom-20 left-4 right-4 z-30 h-14 px-4 rounded-2xl bg-gradient-to-r from-deep-navy via-slate-900 to-blue-950 border border-white/10 text-white shadow-glass flex items-center justify-between font-semibold text-sm active:scale-[0.98] transition-transform"
+      >
+        <span className="flex items-center gap-2">
+          <Wallet className="h-4 w-4 text-cyan" /> {cart.length} item(s) in Cart
+        </span>
+        <span className="font-mono text-golden-yellow">{formatINR(totals.grand, true)} → Checkout</span>
+      </button>
+
+      {/* Modals */}
+      <Modal open={mobileCartOpen} onClose={() => setMobileCartOpen(false)} title="Checkout Cart" maxWidth="max-w-lg">
+        {renderCartPanel()}
+      </Modal>
+
+      <Modal open={flexOpen} onClose={() => setFlexOpen(false)} title="Automatic Flex & Banner Calculator" maxWidth="max-w-4xl">
+        <FlexCalculator compact={false} onAddToCart={handleFlexAdd} onRateSaved={loadServices} />
+      </Modal>
+
+      <Modal open={addCustOpen} onClose={() => setAddCustOpen(false)} title="Add Customer During Billing">
+        <form onSubmit={handleQuickAddCustomer} className="space-y-3">
+          <div><Label>Customer Name</Label><Input required value={newCust.name} onChange={(e) => setNewCust({ ...newCust, name: e.target.value })} /></div>
+          <div><Label>Mobile / WhatsApp</Label><Input value={newCust.mobile} onChange={(e) => setNewCust({ ...newCust, mobile: e.target.value })} /></div>
+          <div><Label>Address</Label><Input value={newCust.address} onChange={(e) => setNewCust({ ...newCust, address: e.target.value })} /></div>
+          <div><Label>GSTIN (Optional)</Label><Input value={newCust.gstin} onChange={(e) => setNewCust({ ...newCust, gstin: e.target.value })} /></div>
+          <Button type="submit" className="w-full">Save & Select Customer</Button>
+        </form>
+      </Modal>
+
+      <Modal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} title="POS Keyboard Shortcuts Guide">
+        <div className="space-y-3 text-sm">
+          <p className="text-xs text-ink-subtle">Use these quick keyboard shortcuts anywhere on the POS billing screen for super-fast counter operation:</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 font-mono text-xs">
+            <div className="p-2.5 rounded-xl bg-surface-low border border-surface-border flex justify-between items-center">
+              <span>Show Shortcuts Guide</span>
+              <kbd className="px-2 py-1 rounded bg-surface-card border border-surface-border text-electric-blue font-bold">F1</kbd>
+            </div>
+            <div className="p-2.5 rounded-xl bg-surface-low border border-surface-border flex justify-between items-center">
+              <span>Focus Search / Scan Barcode</span>
+              <kbd className="px-2 py-1 rounded bg-surface-card border border-surface-border text-electric-blue font-bold">F2</kbd>
+            </div>
+            <div className="p-2.5 rounded-xl bg-surface-low border border-surface-border flex justify-between items-center">
+              <span>Flex & Banner Calculator</span>
+              <kbd className="px-2 py-1 rounded bg-surface-card border border-surface-border text-electric-blue font-bold">F4</kbd>
+            </div>
+            <div className="p-2.5 rounded-xl bg-surface-low border border-surface-border flex justify-between items-center">
+              <span>Hold Current Bill</span>
+              <kbd className="px-2 py-1 rounded bg-surface-card border border-surface-border text-electric-blue font-bold">F7</kbd>
+            </div>
+            <div className="p-2.5 rounded-xl bg-surface-low border border-surface-border flex justify-between items-center col-span-1 sm:col-span-2">
+              <span>Complete Sale &amp; Print</span>
+              <kbd className="px-2 py-1 rounded bg-surface-card border border-surface-border text-emerald-green font-bold">F9 / Ctrl+Enter</kbd>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={heldOpen} onClose={() => setHeldOpen(false)} title="Held Bills — Resume">
+        <div className="space-y-2">
+          {heldBills.length === 0 ? (
+            <p className="text-xs text-ink-subtle py-6 text-center">No held bills.</p>
+          ) : (
+            heldBills.map((hb) => (
+              <div key={String(hb.id)} className="flex items-center justify-between p-3 rounded-xl border border-surface-border bg-surface-low">
+                <span className="text-sm font-semibold text-ink">{String(hb.label)}</span>
+                <Button
+                  size="sm"
+                  onClick={async () => {
+                    const p = hb.payload as { cart?: CartItem[]; selectedCustomerId?: string; isGst?: boolean; overallDiscount?: number; notes?: string };
+                    setCart(p.cart || []);
+                    if (p.selectedCustomerId) setSelectedCustomerId(p.selectedCustomerId);
+                    setIsGst(Boolean(p.isGst));
+                    setOverallDiscount(Number(p.overallDiscount || 0));
+                    setNotes(String(p.notes || ''));
+                    await fetch(`/api/pos/hold?id=${hb.id}`, { method: 'DELETE' });
+                    setHeldBills((prev) => prev.filter((x) => x.id !== hb.id));
+                    setHeldOpen(false);
+                  }}
+                >
+                  Resume
+                </Button>
+              </div>
+            ))
+          )}
+        </div>
+      </Modal>
+    </div>
+  );
+}

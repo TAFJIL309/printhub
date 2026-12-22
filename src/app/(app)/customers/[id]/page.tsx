@@ -1,0 +1,104 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { ArrowLeft, Download, MessageCircle, Wallet } from 'lucide-react';
+import { buildWhatsAppLink, formatDateTimeIST, formatINR } from '@/lib/format';
+import { downloadCsv } from '@/lib/export';
+import { Badge, Button, Card, PageHeader } from '@/components/ui/primitives';
+
+export default function CustomerProfilePage() {
+  const params = useParams<{ id: string }>();
+  const [data, setData] = useState<Record<string, unknown> | null>(null);
+
+  useEffect(() => {
+    fetch(`/api/customers/${params.id}`).then((r) => r.json()).then(setData);
+  }, [params.id]);
+
+  if (!data?.customer) return <div className="py-12 text-center text-sm text-ink-subtle">Loading customer ledger...</div>;
+  const c = data.customer as Record<string, unknown>;
+  const ledger = (data.ledger as Array<Record<string, unknown>>) || [];
+  const invoices = (data.invoices as Array<Record<string, unknown>>) || [];
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title={String(c.name)}
+        subtitle={`${c.customer_code} · ${c.mobile || ''} · ${c.address || 'Barhi'}`}
+        actions={
+          <>
+            <Link href="/customers"><Button variant="outline" size="sm"><ArrowLeft className="h-3.5 w-3.5" /> Back</Button></Link>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => downloadCsv(`statement-${c.customer_code}`, ['Date', 'Type', 'Description', 'Debit (₹)', 'Credit (₹)', 'Balance (₹)'], ledger.map((l) => [formatDateTimeIST(String(l.entry_date)), l.entry_type, l.description, Number(l.debit_paise) / 100, Number(l.credit_paise) / 100, Number(l.balance_after_paise) / 100]))}
+            >
+              <Download className="h-3.5 w-3.5" /> Statement CSV
+            </Button>
+            {c.mobile && (
+              <a href={buildWhatsAppLink(String(c.mobile), `Namaste ${c.name}, your account statement balance at PRINT HUB is ${formatINR(Number(c.outstanding_paise))}.`)} target="_blank" rel="noreferrer">
+                <Button variant="emerald" size="sm"><MessageCircle className="h-3.5 w-3.5" /> WhatsApp</Button>
+              </a>
+            )}
+            <Link href={`/payments/receive?customerId=${c.id}`}><Button size="sm"><Wallet className="h-3.5 w-3.5" /> Receive Payment</Button></Link>
+          </>
+        }
+      />
+
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+        <Card className="p-4"><div className="text-xs text-ink-subtle">Outstanding Due</div><div className="font-display font-extrabold text-2xl text-danger mt-1">{formatINR(Number(c.outstanding_paise))}</div></Card>
+        <Card className="p-4"><div className="text-xs text-ink-subtle">Credit Limit</div><div className="font-display font-extrabold text-2xl text-ink mt-1">{formatINR(Number(c.credit_limit_paise))}</div></Card>
+        <Card className="p-4"><div className="text-xs text-ink-subtle">Total Invoices</div><div className="font-display font-extrabold text-2xl text-electric-blue mt-1">{invoices.length}</div></Card>
+        <Card className="p-4"><div className="text-xs text-ink-subtle">Loyalty Points</div><div className="font-display font-extrabold text-2xl text-purple mt-1">{Number(c.loyalty_points || 0)}</div></Card>
+      </div>
+
+      <Card className="p-0 sm:p-5 overflow-hidden">
+        <h3 className="font-display font-bold text-base p-4 sm:p-0 sm:mb-3 text-ink">Digital Khata Statement</h3>
+        <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-surface-low border-b border-surface-border text-[11px] uppercase text-ink-subtle">
+              <tr>
+                <th className="py-2.5 px-3 text-left whitespace-nowrap">Date</th>
+                <th className="py-2.5 px-3 text-left">Type</th>
+                <th className="py-2.5 px-3 text-left">Description</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Debit</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Credit</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Balance</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-surface-border">
+              {ledger.map((l) => (
+                <tr key={String(l.id)}>
+                  <td className="py-2.5 px-3 text-xs text-ink-subtle whitespace-nowrap">{formatDateTimeIST(String(l.entry_date))}</td>
+                  <td className="py-2.5 px-3"><Badge tone={l.entry_type === 'payment' ? 'green' : 'blue'}>{String(l.entry_type)}</Badge></td>
+                  <td className="py-2.5 px-3 text-xs text-ink">{String(l.description)}</td>
+                  <td className="py-2.5 px-3 text-right font-mono text-xs text-danger whitespace-nowrap">{Number(l.debit_paise) > 0 ? formatINR(Number(l.debit_paise)) : '—'}</td>
+                  <td className="py-2.5 px-3 text-right font-mono text-xs text-emerald-green whitespace-nowrap">{Number(l.credit_paise) > 0 ? formatINR(Number(l.credit_paise)) : '—'}</td>
+                  <td className="py-2.5 px-3 text-right font-mono text-xs font-bold whitespace-nowrap">{formatINR(Number(l.balance_after_paise))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="md:hidden divide-y divide-surface-border border-t border-surface-border">
+          {ledger.map((l) => (
+            <div key={String(l.id)} className="p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Badge tone={l.entry_type === 'payment' ? 'green' : 'blue'}>{String(l.entry_type)}</Badge>
+                <span className="font-mono text-xs font-bold text-ink">Bal: {formatINR(Number(l.balance_after_paise))}</span>
+              </div>
+              <div className="text-xs text-ink">{String(l.description)}</div>
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-ink-subtle">{formatDateTimeIST(String(l.entry_date))}</span>
+                <span className={`font-mono font-semibold ${Number(l.debit_paise) > 0 ? 'text-danger' : 'text-emerald-green'}`}>
+                  {Number(l.debit_paise) > 0 ? `Dr ${formatINR(Number(l.debit_paise))}` : `Cr ${formatINR(Number(l.credit_paise))}`}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
