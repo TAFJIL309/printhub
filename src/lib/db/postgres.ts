@@ -9,27 +9,47 @@ pg.types.setTypeParser(1700, (val: string) => (val === null ? null : Number(val)
 const txStorage = new AsyncLocalStorage<PoolClient>();
 const globalForPg = globalThis as typeof globalThis & { __phPgPool?: Pool };
 
+export function getDatabaseUrl(): string {
+  return (
+    process.env.DATABASE_URL?.trim() ||
+    process.env.POSTGRES_URL?.trim() ||
+    ''
+  );
+}
+
 export function isPostgresConfigured(): boolean {
-  return Boolean(process.env.DATABASE_URL && process.env.DATABASE_URL.trim().length > 0);
+  return getDatabaseUrl().length > 0;
 }
 
 export function isPostgresMode(): boolean {
-  return process.env.DATABASE_BACKEND === 'supabase' && isPostgresConfigured();
+  if (!isPostgresConfigured()) return false;
+  return process.env.DATABASE_BACKEND === 'supabase' || Boolean(process.env.VERCEL);
 }
 
 export function getPgPool(): Pool {
   if (globalForPg.__phPgPool) return globalForPg.__phPgPool;
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) {
+  const rawUrl = getDatabaseUrl();
+  if (!rawUrl) {
     throw new Error(
-      'DATABASE_URL is missing in .env.local. Copy your Supabase PostgreSQL Connection String (Session/Transaction pooler) into .env.local.'
+      'DATABASE_URL / POSTGRES_URL is missing. Configure your PostgreSQL connection string in environment variables.'
     );
   }
-  const isLocal = /localhost|127\.0\.0\.1/.test(connectionString);
+  const isLocal = /localhost|127\.0\.0\.1/.test(rawUrl);
+  let connectionString = rawUrl;
+  if (!isLocal) {
+    try {
+      const parsed = new URL(rawUrl);
+      parsed.searchParams.delete('sslmode');
+      parsed.searchParams.delete('uselibpqcompat');
+      connectionString = parsed.toString();
+    } catch {
+      connectionString = rawUrl;
+    }
+  }
   const pool = new pg.Pool({
     connectionString,
     ssl: isLocal ? false : { rejectUnauthorized: false },
-    max: 15,
+    max: process.env.VERCEL ? 5 : 15,
     idleTimeoutMillis: 60000,
     connectionTimeoutMillis: 10000,
     keepAlive: true,

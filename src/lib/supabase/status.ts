@@ -13,9 +13,13 @@ export function getBackendStatus() {
     process.env.NEXT_PUBLIC_SUPABASE_URL && getSupabasePublicKey()
   );
   const serviceRoleConfigured = Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
-  const databaseUrlConfigured = Boolean(process.env.DATABASE_URL);
+  const databaseUrlConfigured = Boolean(
+    process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim()
+  );
   const mode =
-    process.env.DATABASE_BACKEND === 'supabase' && supabaseConfigured && databaseUrlConfigured
+    (process.env.DATABASE_BACKEND === 'supabase' || Boolean(process.env.VERCEL)) &&
+    supabaseConfigured &&
+    databaseUrlConfigured
       ? 'supabase'
       : 'local';
 

@@ -17,7 +17,11 @@ export const PERSISTENT_SESSION_MAX_AGE = PERSISTENT_SESSION_DAYS * 24 * 60 * 60
 export const SESSION_RENEW_THRESHOLD_MS = 300 * 24 * 60 * 60 * 1000;
 
 function getSessionSecret(): string {
-  return process.env.SESSION_SECRET || 'printhub-local-dev-secret-change-in-production-825405';
+  return (
+    process.env.SESSION_SECRET ||
+    process.env.SUPABASE_JWT_SECRET ||
+    'printhub-local-dev-secret-change-in-production-825405'
+  );
 }
 
 export function isSecureRequest(req?: Request): boolean {
