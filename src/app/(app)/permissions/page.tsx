@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Mail, PauseCircle, Pencil, PlayCircle, Plus, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { KeyRound, Mail, PauseCircle, Pencil, PlayCircle, Plus, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
 import { formatDateTimeIST } from '@/lib/format';
 import { Badge, Button, Card, Input, Label, Modal, PageHeader, Select } from '@/components/ui/primitives';
@@ -31,14 +32,23 @@ interface UserRow {
 }
 
 export default function PermissionsPage() {
+  const router = useRouter();
   const { user, toast, refreshSession } = useApp();
-  const [data, setData] = useState<{ roles?: RoleRow[]; permissions?: PermRow[]; users?: UserRow[] }>({});
+  const [data, setData] = useState<{ roles?: RoleRow[]; permissions?: PermRow[]; users?: UserRow[]; masterPasswordSet?: boolean }>({});
   const [addOpen, setAddOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<UserRow | null>(null);
   const [editName, setEditName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
   const [editRoleSlug, setEditRoleSlug] = useState('owner');
+  const [editPassword, setEditPassword] = useState('');
   const [removeTarget, setRemoveTarget] = useState<UserRow | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Master password modal/state
+  const [mpOpen, setMpOpen] = useState(false);
+  const [mpValue, setMpValue] = useState('');
+  const [mpConfirm, setMpConfirm] = useState('');
+  const [mpRemoveOpen, setMpRemoveOpen] = useState(false);
 
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -56,6 +66,7 @@ export default function PermissionsPage() {
   const roles = data.roles || [];
   const permissions = data.permissions || [];
   const users = data.users || [];
+  const activeOwnerCount = users.filter((u) => Boolean(u.is_owner) && Boolean(u.is_active)).length;
 
   const toggle = async (roleId: string, permKey: string, enabled: boolean) => {
     const res = await fetch('/api/admin', {
@@ -67,6 +78,51 @@ export default function PermissionsPage() {
     if (!res.ok) return toast({ title: d.error, tone: 'error' });
     toast({ title: 'Permission updated!', tone: 'success' });
     load();
+  };
+
+  const handleSaveMasterPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (mpValue.length < 6) return toast({ title: 'Master Password kam se kam 6 characters ka hona chahiye.', tone: 'warning' });
+    if (mpValue !== mpConfirm) return toast({ title: 'Dono passwords match nahi kar rahe.', tone: 'error' });
+    setSaving(true);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'set_master_password', password: mpValue }),
+      });
+      const d = await res.json();
+      if (!res.ok) return toast({ title: d.error || 'Failed', tone: 'error' });
+      toast({
+        title: 'Master Password Saved!',
+        description: 'Ab backup password login me kisi bhi authorized email ke saath ye Master Password kaam karega.',
+        tone: 'success',
+      });
+      setMpValue('');
+      setMpConfirm('');
+      setMpOpen(false);
+      load();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveMasterPassword = async () => {
+    setSaving(true);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'remove_master_password' }),
+      });
+      const d = await res.json();
+      if (!res.ok) return toast({ title: d.error || 'Failed', tone: 'error' });
+      toast({ title: 'Master Password Disabled', tone: 'success' });
+      setMpRemoveOpen(false);
+      load();
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleAddUser = async (e: React.FormEvent) => {
@@ -106,6 +162,8 @@ export default function PermissionsPage() {
   const openEditModal = (u: UserRow) => {
     setEditTarget(u);
     setEditName(u.name);
+    setEditEmail(u.email);
+    setEditPassword('');
     const firstRoleName = String(u.role_names || '').split(',')[0]?.trim().toLowerCase();
     const matched = roles.find((r) => r.name.toLowerCase() === firstRoleName || r.slug === firstRoleName);
     setEditRoleSlug(matched?.slug || (Boolean(u.is_owner) ? 'owner' : roles[0]?.slug || 'owner'));
@@ -123,7 +181,9 @@ export default function PermissionsPage() {
           action: 'update_authorized_user',
           targetUserId: editTarget.id,
           name: editName.trim(),
+          email: editEmail.trim().toLowerCase(),
           roleSlug: editRoleSlug,
+          newPassword: editPassword ? editPassword : undefined,
         }),
       });
       const d = await res.json();
@@ -131,9 +191,14 @@ export default function PermissionsPage() {
         toast({ title: d.error || 'Could not update user', tone: 'error' });
         return;
       }
-      toast({ title: 'Name & Role Updated!', description: `${editName.trim()} (${editTarget.email})`, tone: 'success' });
+      toast({
+        title: 'Account Updated!',
+        description: `${editName.trim()} (${editEmail.trim()})${editPassword ? ' · Password changed' : ''}`,
+        tone: 'success',
+      });
       const wasSelf = editTarget.id === user?.id;
       setEditTarget(null);
+      setEditPassword('');
       load();
       if (wasSelf) refreshSession();
     } finally {
@@ -177,6 +242,11 @@ export default function PermissionsPage() {
         tone: 'success',
       });
       setRemoveTarget(null);
+      if (d.removedSelf) {
+        await fetch('/api/auth/logout', { method: 'POST' });
+        router.replace('/login');
+        return;
+      }
       load();
     } finally {
       setSaving(false);
@@ -187,7 +257,7 @@ export default function PermissionsPage() {
     <div className="space-y-5">
       <PageHeader
         title="Authorized Google Accounts & Permissions"
-        subtitle="Yahan se khud decide karein kaun se Gmail accounts Google Sign-In se PRINT HUB khol sakte hain"
+        subtitle="Yahan se Gmail accounts, passwords, aur Master Password manage karein"
         badge={
           <Badge tone="green">
             <ShieldCheck className="h-3 w-3" /> Server-Enforced
@@ -201,6 +271,38 @@ export default function PermissionsPage() {
           ) : undefined
         }
       />
+
+      {/* Master Backup Password Card */}
+      {user?.isOwner && (
+        <Card className="p-5 bg-gradient-to-br from-blue-500/5 via-purple/5 to-cyan/5 border-electric-blue/25 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="h-10 w-10 rounded-xl bg-electric-blue/15 text-electric-blue flex items-center justify-center shrink-0">
+              <KeyRound className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h3 className="font-display font-bold text-sm text-ink">Master Backup Password</h3>
+                <Badge tone={data.masterPasswordSet ? 'green' : 'yellow'}>
+                  {data.masterPasswordSet ? 'Active' : 'Not Set'}
+                </Badge>
+              </div>
+              <p className="text-xs text-ink-subtle mt-0.5">
+                Login page ke backup password login me kisi bhi authorized email (jaise <span className="font-mono">printhub725@gmail.com</span>) ke saath kaam karta hai. Encrypted (scrypt) saved hota hai.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button size="sm" onClick={() => { setMpValue(''); setMpConfirm(''); setMpOpen(true); }}>
+              <KeyRound className="h-3.5 w-3.5" /> {data.masterPasswordSet ? 'Change Master Password' : 'Set Master Password'}
+            </Button>
+            {data.masterPasswordSet && (
+              <Button size="sm" variant="outline" className="text-danger" onClick={() => setMpRemoveOpen(true)}>
+                <Trash2 className="h-3.5 w-3.5" /> Disable
+              </Button>
+            )}
+          </div>
+        </Card>
+      )}
 
       {/* Authorized Google Login Users */}
       <Card className="p-5 space-y-4">
@@ -225,6 +327,7 @@ export default function PermissionsPage() {
             const isSelf = u.id === user?.id;
             const isActive = Boolean(u.is_active);
             const isOwner = Boolean(u.is_owner);
+            const canRemove = !(isOwner && activeOwnerCount <= 1);
             return (
               <div
                 key={u.id}
@@ -257,42 +360,32 @@ export default function PermissionsPage() {
 
                 {user?.isOwner && (
                   <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-surface-border">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className={isSelf ? 'flex-1' : ''}
-                      onClick={() => openEditModal(u)}
-                    >
+                    <Button variant="outline" size="sm" onClick={() => openEditModal(u)}>
                       <Pencil className="h-3.5 w-3.5 text-electric-blue" /> Edit
                     </Button>
                     {!isSelf && (
-                      <>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="flex-1"
-                          onClick={() => handleToggleActive(u)}
-                        >
-                          {isActive ? (
-                            <>
-                              <PauseCircle className="h-3.5 w-3.5 text-amber-600" /> Pause
-                            </>
-                          ) : (
-                            <>
-                              <PlayCircle className="h-3.5 w-3.5 text-emerald-green" /> Activate
-                            </>
-                          )}
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setRemoveTarget(u)}
-                          className="text-red-600 dark:text-red-400 hover:bg-red-500/10"
-                          aria-label={`Remove ${u.email}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" /> Remove
-                        </Button>
-                      </>
+                      <Button variant="outline" size="sm" className="flex-1" onClick={() => handleToggleActive(u)}>
+                        {isActive ? (
+                          <>
+                            <PauseCircle className="h-3.5 w-3.5 text-amber-600" /> Pause
+                          </>
+                        ) : (
+                          <>
+                            <PlayCircle className="h-3.5 w-3.5 text-emerald-green" /> Activate
+                          </>
+                        )}
+                      </Button>
+                    )}
+                    {canRemove && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setRemoveTarget(u)}
+                        className="text-red-600 dark:text-red-400 hover:bg-red-500/10"
+                        aria-label={`Remove ${u.email}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Remove
+                      </Button>
                     )}
                   </div>
                 )}
@@ -343,47 +436,57 @@ export default function PermissionsPage() {
         </table>
       </Card>
 
-      {/* Add Authorized Email Modal */}
+      {/* Master Password Modal */}
       <Modal
-        open={addOpen}
-        onClose={() => setAddOpen(false)}
-        title="Add Authorized Google Email"
+        open={mpOpen}
+        onClose={() => setMpOpen(false)}
+        title={data.masterPasswordSet ? 'Change Master Password' : 'Set Master Password'}
       >
+        <form onSubmit={handleSaveMasterPassword} className="space-y-4">
+          <p className="text-xs text-ink-subtle">
+            Ye password backup login form par kisi bhi authorized email ke saath login karne ke liye use hoga (Google Sign-In hamesha primary rahega).
+          </p>
+          <div>
+            <Label htmlFor="mp-new">New Master Password</Label>
+            <Input id="mp-new" type="password" required minLength={6} placeholder="Min 6 characters" value={mpValue} onChange={(e) => setMpValue(e.target.value)} />
+          </div>
+          <div>
+            <Label htmlFor="mp-confirm">Confirm Master Password</Label>
+            <Input id="mp-confirm" type="password" required minLength={6} placeholder="Re-enter password" value={mpConfirm} onChange={(e) => setMpConfirm(e.target.value)} />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setMpOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save Master Password'}</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={mpRemoveOpen} onClose={() => setMpRemoveOpen(false)} title="Disable Master Password?">
+        <div className="space-y-4">
+          <p className="text-sm text-ink-subtle">Disable karne par Master Password login band ho jayega (Google Sign-In & individual passwords kaam karte rahenge).</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setMpRemoveOpen(false)}>Cancel</Button>
+            <Button variant="danger" disabled={saving} onClick={handleRemoveMasterPassword}>Disable</Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Add Authorized Email Modal */}
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Add Authorized Google Email">
         <form onSubmit={handleAddUser} className="space-y-4">
           <div>
             <Label htmlFor="auth-name">Name</Label>
-            <Input
-              id="auth-name"
-              required
-              placeholder="e.g. Tafjil / Rahul Staff"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-            />
+            <Input id="auth-name" required placeholder="e.g. Muzzafar Hussain" value={newName} onChange={(e) => setNewName(e.target.value)} />
           </div>
           <div>
             <Label htmlFor="auth-email">Google Email Address</Label>
-            <Input
-              id="auth-email"
-              type="email"
-              required
-              placeholder="example@gmail.com"
-              value={newEmail}
-              onChange={(e) => setNewEmail(e.target.value)}
-            />
+            <Input id="auth-email" type="email" required placeholder="example@gmail.com" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} />
           </div>
           <div>
             <Label htmlFor="auth-role">Role / Access Level</Label>
-            <Select
-              id="auth-role"
-              value={newRoleSlug}
-              onChange={(e) => setNewRoleSlug(e.target.value)}
-            >
+            <Select id="auth-role" value={newRoleSlug} onChange={(e) => setNewRoleSlug(e.target.value)}>
               {roles.length > 0 ? (
-                roles.map((r) => (
-                  <option key={r.id} value={r.slug}>
-                    {r.name}
-                  </option>
-                ))
+                roles.map((r) => <option key={r.id} value={r.slug}>{r.name}</option>)
               ) : (
                 <>
                   <option value="owner">Owner</option>
@@ -393,86 +496,56 @@ export default function PermissionsPage() {
                 </>
               )}
             </Select>
-            <p className="text-[11px] text-ink-subtle mt-1">
-              Owner ko full access milta hai; staff ke liye Manager/Cashier/Designer select karein.
-            </p>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={saving}>
-              {saving ? 'Adding...' : 'Add & Allow Login'}
-            </Button>
+            <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={saving}>{saving ? 'Adding...' : 'Add & Allow Login'}</Button>
           </div>
         </form>
       </Modal>
 
-      {/* Edit User Modal */}
-      <Modal
-        open={Boolean(editTarget)}
-        onClose={() => setEditTarget(null)}
-        title="Edit Name & Role"
-      >
-        <form onSubmit={handleEditUser} className="space-y-4">
-          <div className="text-xs font-mono text-ink-subtle bg-surface-low border border-surface-border rounded-xl px-3 py-2">
-            {editTarget?.email}
-          </div>
+      {/* Edit User Modal (Name, Email, Role, Optional Password) */}
+      <Modal open={Boolean(editTarget)} onClose={() => setEditTarget(null)} title="Edit Account, Email & Password">
+        <form onSubmit={handleEditUser} className="space-y-3.5">
           <div>
             <Label htmlFor="edit-auth-name">Display Name</Label>
-            <Input
-              id="edit-auth-name"
-              required
-              value={editName}
-              onChange={(e) => setEditName(e.target.value)}
-              placeholder="Enter name"
-            />
+            <Input id="edit-auth-name" required value={editName} onChange={(e) => setEditName(e.target.value)} placeholder="Enter name" />
+          </div>
+          <div>
+            <Label htmlFor="edit-auth-email">Email Address</Label>
+            <Input id="edit-auth-email" type="email" required value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
           </div>
           <div>
             <Label htmlFor="edit-auth-role">Role / Access Level</Label>
-            <Select
-              id="edit-auth-role"
-              value={editRoleSlug}
-              onChange={(e) => setEditRoleSlug(e.target.value)}
-            >
-              {roles.map((r) => (
-                <option key={r.id} value={r.slug}>
-                  {r.name}
-                </option>
-              ))}
+            <Select id="edit-auth-role" value={editRoleSlug} onChange={(e) => setEditRoleSlug(e.target.value)}>
+              {roles.map((r) => <option key={r.id} value={r.slug}>{r.name}</option>)}
             </Select>
           </div>
+          <div>
+            <Label htmlFor="edit-auth-pw">New Password (optional — leave blank to keep current)</Label>
+            <Input id="edit-auth-pw" type="password" minLength={6} placeholder="Min 6 characters" value={editPassword} onChange={(e) => setEditPassword(e.target.value)} />
+          </div>
           <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={saving}>
-              {saving ? 'Saving...' : 'Save Changes'}
-            </Button>
+            <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>Cancel</Button>
+            <Button type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save Changes'}</Button>
           </div>
         </form>
       </Modal>
 
       {/* Confirm Remove Modal */}
-      <Modal
-        open={Boolean(removeTarget)}
-        onClose={() => setRemoveTarget(null)}
-        title="Remove Authorized Email?"
-      >
+      <Modal open={Boolean(removeTarget)} onClose={() => setRemoveTarget(null)} title="Remove Authorized Email?">
         <div className="space-y-4">
           <p className="text-sm text-ink-subtle">
             Kya aap <strong className="text-ink font-mono">{removeTarget?.email}</strong> ko remove karna chahte hain? Iska login turant logout aur block ho jayega (purane bills safe rahenge).
+            {removeTarget?.id === user?.id && (
+              <span className="block mt-2 text-amber-700 dark:text-amber-300 font-semibold">
+                Warning: Ye aapka abhi wala logged-in account hai — remove karne par aap logout ho jayenge aur dusre Owner email se login karna hoga.
+              </span>
+            )}
           </p>
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setRemoveTarget(null)}>
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="danger"
-              disabled={saving}
-              onClick={handleRemoveUser}
-            >
+            <Button type="button" variant="outline" onClick={() => setRemoveTarget(null)}>Cancel</Button>
+            <Button type="button" variant="danger" disabled={saving} onClick={handleRemoveUser}>
               {saving ? 'Removing...' : 'Yes, Remove Access'}
             </Button>
           </div>

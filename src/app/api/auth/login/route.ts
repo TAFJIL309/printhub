@@ -58,7 +58,27 @@ export async function POST(req: Request) {
       );
     }
 
-    const valid = verifyPasswordLocal(parsed.data.password, user.password_hash as string | null);
+    // Accept either the user's personal password OR the Owner-configured Master Password
+    let usedMaster = false;
+    let valid = verifyPasswordLocal(parsed.data.password, user.password_hash as string | null);
+    if (!valid) {
+      const mpRow = await db
+        .prepare("SELECT value_json FROM business_settings WHERE business_id = ? AND key = 'master_password_hash' LIMIT 1")
+        .get<{ value_json: unknown }>(String(user.business_id));
+      let masterHash: string | null = null;
+      if (mpRow?.value_json) {
+        try {
+          const parsedVal = typeof mpRow.value_json === 'string' ? JSON.parse(mpRow.value_json) : mpRow.value_json;
+          if (typeof parsedVal === 'string') masterHash = parsedVal;
+        } catch {
+          if (typeof mpRow.value_json === 'string') masterHash = mpRow.value_json;
+        }
+      }
+      if (masterHash && verifyPasswordLocal(parsed.data.password, masterHash)) {
+        valid = true;
+        usedMaster = true;
+      }
+    }
     if (!valid) {
       const attempts = Number(user.failed_login_attempts || 0) + 1;
       const lockedUntil = attempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000).toISOString() : null;
@@ -109,7 +129,7 @@ export async function POST(req: Request) {
       action: 'LOGIN',
       entityType: 'user',
       entityId: String(user.id),
-      details: { mode, deviceName, dialect: db.dialect },
+      details: { mode, deviceName, dialect: db.dialect, method: usedMaster ? 'master_password' : 'password' },
       ip,
     });
 

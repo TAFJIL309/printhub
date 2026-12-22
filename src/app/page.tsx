@@ -58,11 +58,6 @@ export default function SplashPage() {
                 Launch Smart ERP <ArrowRight className="h-4 w-4" />
               </Button>
             </Link>
-            <Link href="/setup">
-              <Button size="lg" variant="outline" className="bg-white/10 border-white/20 text-white hover:bg-white/20">
-                Setup Shop
-              </Button>
-            </Link>
           </div>
         </div>
         <div className="lg:col-span-6">

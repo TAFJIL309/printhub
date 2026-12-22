@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { requireAuth, requirePermission } from '@/lib/auth';
+import { hashPassword, requireAuth, requirePermission } from '@/lib/auth';
 import { getDbDir } from '@/lib/db';
 import { getAsyncDb, parseJsonValue } from '@/lib/db/adapter';
 import { createBackupSnapshot, logAudit } from '@/lib/db/transactions';
@@ -46,10 +46,14 @@ export async function GET(req: Request) {
          GROUP BY u.id, u.name, u.email, u.mobile, u.is_owner, u.is_active, u.last_login_at`
       )
       .all(auth.user.businessId);
+    const mpRow = await db
+      .prepare("SELECT key FROM business_settings WHERE business_id = ? AND key = 'master_password_hash' LIMIT 1")
+      .get<{ key: string }>(auth.user.businessId);
     return NextResponse.json({
       roles: roles.map((r) => ({ ...r, permissions: rolePerms.filter((rp) => rp.role_id === r.id).map((rp) => rp.key) })),
       permissions,
       users,
+      masterPasswordSet: Boolean(mpRow),
     });
   }
 
@@ -199,15 +203,65 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, id: userId, email, name, role: role.name }, { status: 201 });
   }
 
+  if (body.action === 'set_master_password') {
+    if (!auth.user.isOwner) {
+      return NextResponse.json({ error: 'Only the Owner can set or change the Master Password.' }, { status: 403 });
+    }
+    const newPassword = String(body.password || '');
+    if (newPassword.length < 6) {
+      return NextResponse.json({ error: 'Master Password kam se kam 6 characters ka hona chahiye.' }, { status: 400 });
+    }
+    const mpHash = hashPassword(newPassword);
+    await db
+      .prepare(
+        `INSERT INTO business_settings (id, business_id, key, value_json, updated_at) VALUES (?, ?, 'master_password_hash', ?, datetime('now'))
+         ON CONFLICT(business_id, key) DO UPDATE SET value_json = excluded.value_json, updated_at = datetime('now')`
+      )
+      .run(crypto.randomUUID(), auth.user.businessId, JSON.stringify(mpHash));
+    await logAudit(db, {
+      businessId: auth.user.businessId,
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      action: 'SET_MASTER_PASSWORD',
+      entityType: 'business_settings',
+    });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (body.action === 'remove_master_password') {
+    if (!auth.user.isOwner) {
+      return NextResponse.json({ error: 'Only the Owner can disable the Master Password.' }, { status: 403 });
+    }
+    await db
+      .prepare("DELETE FROM business_settings WHERE business_id = ? AND key = 'master_password_hash'")
+      .run(auth.user.businessId);
+    await logAudit(db, {
+      businessId: auth.user.businessId,
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      action: 'REMOVE_MASTER_PASSWORD',
+      entityType: 'business_settings',
+    });
+    return NextResponse.json({ ok: true });
+  }
+
   if (body.action === 'update_authorized_user') {
     if (!auth.user.isOwner) {
       return NextResponse.json({ error: 'Only the Owner can edit authorized accounts.' }, { status: 403 });
     }
     const targetId = String(body.targetUserId || '');
     const name = String(body.name || '').trim();
+    const email = body.email !== undefined ? String(body.email).trim().toLowerCase() : '';
+    const newPassword = body.newPassword !== undefined ? String(body.newPassword) : '';
     const roleSlug = body.roleSlug ? String(body.roleSlug).trim().toLowerCase() : '';
     if (!targetId || !name) {
       return NextResponse.json({ error: 'User ID and name are required.' }, { status: 400 });
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return NextResponse.json({ error: 'Enter a valid email address.' }, { status: 400 });
+    }
+    if (newPassword && newPassword.length < 6) {
+      return NextResponse.json({ error: 'Password kam se kam 6 characters ka hona chahiye.' }, { status: 400 });
     }
     const target = await db
       .prepare('SELECT id, email, is_owner FROM users WHERE id = ? AND business_id = ? AND deleted_at IS NULL LIMIT 1')
@@ -215,6 +269,18 @@ export async function POST(req: Request) {
     if (!target) {
       return NextResponse.json({ error: 'User not found.' }, { status: 404 });
     }
+
+    const nextEmail = email || target.email;
+    if (nextEmail.toLowerCase() !== target.email.toLowerCase()) {
+      const dup = await db
+        .prepare('SELECT id FROM users WHERE lower(email) = ? AND id != ? AND deleted_at IS NULL LIMIT 1')
+        .get<{ id: string }>(nextEmail.toLowerCase(), targetId);
+      if (dup) {
+        return NextResponse.json({ error: 'Ye email pehle se dusre account me maujood hai.' }, { status: 409 });
+      }
+    }
+
+    const pwHash = newPassword ? hashPassword(newPassword) : null;
 
     if (roleSlug) {
       const role = await db
@@ -232,17 +298,27 @@ export async function POST(req: Request) {
           return NextResponse.json({ error: 'Kam se kam ek Owner account rehna zaroori hai.' }, { status: 400 });
         }
       }
-      await db
-        .prepare("UPDATE users SET name = ?, is_owner = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?")
-        .run(name, nextIsOwner ? 1 : 0, targetId, auth.user.businessId);
+      if (pwHash) {
+        await db
+          .prepare("UPDATE users SET name = ?, email = ?, is_owner = ?, password_hash = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?")
+          .run(name, nextEmail, nextIsOwner ? 1 : 0, pwHash, targetId, auth.user.businessId);
+      } else {
+        await db
+          .prepare("UPDATE users SET name = ?, email = ?, is_owner = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?")
+          .run(name, nextEmail, nextIsOwner ? 1 : 0, targetId, auth.user.businessId);
+      }
       await db.prepare('DELETE FROM user_roles WHERE user_id = ?').run(targetId);
       await db
         .prepare('INSERT OR IGNORE INTO user_roles (user_id, role_id, branch_id) VALUES (?, ?, ?)')
         .run(targetId, role.id, auth.user.defaultBranchId);
+    } else if (pwHash) {
+      await db
+        .prepare("UPDATE users SET name = ?, email = ?, password_hash = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?")
+        .run(name, nextEmail, pwHash, targetId, auth.user.businessId);
     } else {
       await db
-        .prepare("UPDATE users SET name = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?")
-        .run(name, targetId, auth.user.businessId);
+        .prepare("UPDATE users SET name = ?, email = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?")
+        .run(name, nextEmail, targetId, auth.user.businessId);
     }
 
     await logAudit(db, {
@@ -252,9 +328,9 @@ export async function POST(req: Request) {
       action: 'UPDATE_AUTHORIZED_USER',
       entityType: 'user',
       entityId: targetId,
-      details: { email: target.email, name, roleSlug: roleSlug || undefined },
+      details: { email: nextEmail, name, roleSlug: roleSlug || undefined, passwordChanged: Boolean(pwHash) },
     });
-    return NextResponse.json({ ok: true, id: targetId, name });
+    return NextResponse.json({ ok: true, id: targetId, name, email: nextEmail });
   }
 
   if (body.action === 'toggle_user_active') {
@@ -290,9 +366,6 @@ export async function POST(req: Request) {
     }
     const targetId = String(body.targetUserId || '');
     if (!targetId) return NextResponse.json({ error: 'targetUserId required' }, { status: 400 });
-    if (targetId === auth.user.userId) {
-      return NextResponse.json({ error: 'Aap apne hi logged-in account ko remove nahi kar sakte.' }, { status: 400 });
-    }
     const target = await db
       .prepare('SELECT id, email, is_owner FROM users WHERE id = ? AND business_id = ? AND deleted_at IS NULL LIMIT 1')
       .get<{ id: string; email: string; is_owner: number | boolean }>(targetId, auth.user.businessId);
@@ -321,9 +394,9 @@ export async function POST(req: Request) {
       action: 'REMOVE_AUTHORIZED_USER',
       entityType: 'user',
       entityId: targetId,
-      details: { email: target.email },
+      details: { email: target.email, removedSelf: targetId === auth.user.userId },
     });
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, removedSelf: targetId === auth.user.userId });
   }
 
   if (body.action === 'create_backup') {
