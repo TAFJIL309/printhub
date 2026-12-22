@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Camera, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { Camera, Download, Loader2, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { formatINR } from '@/lib/format';
 import { downloadCsv, downloadExcel, downloadPdfTable } from '@/lib/export';
@@ -17,6 +17,38 @@ export default function ProductsPage() {
   const [canSeeCost, setCanSeeCost] = useState(false);
   const [q, setQ] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Record<string, unknown> | null>(null);
+  const [generatingId, setGeneratingId] = useState<string | null>(null);
+
+  const handleAutoImage = async (p: Record<string, unknown>) => {
+    const pid = String(p.id);
+    setGeneratingId(pid);
+    try {
+      const res = await fetch('/api/products/auto-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productId: pid,
+          productName: String(p.name),
+          category: String(p.category_name || ''),
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        toast({ title: d.error || 'Could not generate image', tone: 'error' });
+        return;
+      }
+      toast({
+        title: `Auto Photo ready for "${String(p.name)}"!`,
+        description: `Saved to cloud storage (${d.sizeKb} KB)`,
+        tone: 'success',
+      });
+      load();
+    } catch {
+      toast({ title: 'Image generation timed out. Try again.', tone: 'error' });
+    } finally {
+      setGeneratingId(null);
+    }
+  };
 
   const load = async () => {
     const qs = new URLSearchParams();
@@ -171,6 +203,23 @@ export default function ProductsPage() {
                     <td className="py-3 px-4 text-right"><Badge tone={low ? 'red' : 'green'}>{st} {String(p.unit)}</Badge></td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex gap-1.5">
+                        {hasPerm('manage_inventory') && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={generatingId === String(p.id)}
+                            onClick={() => handleAutoImage(p)}
+                            title={`Auto generate studio photo for ${String(p.name)}`}
+                            className="text-purple"
+                          >
+                            {generatingId === String(p.id) ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3.5 w-3.5" />
+                            )}
+                            <span className="hidden xl:inline">{generatingId === String(p.id) ? 'Generating...' : 'Auto Photo'}</span>
+                          </Button>
+                        )}
                         <Link href={`/products/${p.id}`}><Button size="sm" variant="outline"><Pencil className="h-3.5 w-3.5 text-electric-blue" /> Edit</Button></Link>
                         {hasPerm('manage_inventory') && (
                           <Button size="icon" variant="outline" onClick={() => setDeleteTarget(p)} title="Delete Product"><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
@@ -207,6 +256,17 @@ export default function ProductsPage() {
                   <span className="font-mono font-bold text-sm text-emerald-green">{formatINR(Number(p.selling_price_paise))}</span>
                   <div className="flex items-center gap-1.5">
                     <Badge tone={low ? 'red' : 'green'}>{st} {String(p.unit)}</Badge>
+                    {hasPerm('manage_inventory') && (
+                      <Button
+                        size="icon"
+                        variant="outline"
+                        disabled={generatingId === String(p.id)}
+                        onClick={() => handleAutoImage(p)}
+                        title="Auto Photo"
+                      >
+                        {generatingId === String(p.id) ? <Loader2 className="h-3.5 w-3.5 animate-spin text-purple" /> : <Sparkles className="h-3.5 w-3.5 text-purple" />}
+                      </Button>
+                    )}
                     <Link href={`/products/${p.id}`}><Button size="icon" variant="outline" title="Edit"><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button></Link>
                     {hasPerm('manage_inventory') && (
                       <Button size="icon" variant="outline" onClick={() => setDeleteTarget(p)} title="Delete"><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>

@@ -120,3 +120,83 @@ export function parseProductsFromText(rawText: string): ExtractedProductRow[] {
 
   return out;
 }
+
+export interface ParsedPurchaseBill {
+  supplierName: string;
+  supplierMobile: string;
+  supplierGstin: string;
+  supplierAddress: string;
+  invoiceNumber: string;
+  invoiceDate: string;
+  items: ExtractedProductRow[];
+}
+
+/**
+ * Extracts supplier details (name, mobile, GSTIN, address), invoice #/date,
+ * and line items from real PDF / photo OCR / invoice text.
+ */
+export function parsePurchaseBillFromText(rawText: string): ParsedPurchaseBill {
+  const cleanText = String(rawText || '');
+  const lines = cleanText
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  // Indian GSTIN (15 chars)
+  const gstMatch = cleanText.match(/\b([0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z])\b/i);
+  const supplierGstin = gstMatch ? gstMatch[1].toUpperCase() : '';
+
+  // Indian 10-digit mobile number (prefer labeled Phone/Mob/Tel lines first)
+  let supplierMobile = '';
+  const phoneLine = lines.find((l) => /(mob|mobile|phone|ph|tel|call|contact|whatsapp)/i.test(l));
+  const phoneSearch = (phoneLine || cleanText).match(/(?:\+?91[\s-]?)?([6-9]\d{4}[\s-]?\d{5})/);
+  if (phoneSearch) {
+    supplierMobile = phoneSearch[1].replace(/\D/g, '').slice(-10);
+  }
+
+  // Invoice / Bill number
+  let invoiceNumber = '';
+  const invMatch = cleanText.match(/(?:invoice|inv|bill|challan|memo)\s*(?:no|number|#|\.)?\s*[:\-]?\s*([A-Z0-9][A-Z0-9/\-_]{1,22})/i);
+  if (invMatch && !/^(date|to|from|tax|gst)$/i.test(invMatch[1])) {
+    invoiceNumber = invMatch[1].trim();
+  }
+
+  // Date (DD-MM-YYYY, DD/MM/YYYY, or YYYY-MM-DD)
+  let invoiceDate = '';
+  const isoDate = cleanText.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/);
+  const inDate = cleanText.match(/\b(0?[1-9]|[12]\d|3[01])[-/](0?[1-9]|1[0-2])[-/](20\d{2})\b/);
+  if (isoDate) {
+    invoiceDate = `${isoDate[1]}-${isoDate[2].padStart(2, '0')}-${isoDate[3].padStart(2, '0')}`;
+  } else if (inDate) {
+    invoiceDate = `${inDate[3]}-${inDate[2].padStart(2, '0')}-${inDate[1].padStart(2, '0')}`;
+  }
+
+  // Supplier Name (look for explicit labels first, otherwise top business line)
+  let supplierName = '';
+  const supLabel = lines.find((l) => /^(?:from|supplier|vendor|sold\s*by|m\/s|seller|company)\s*[:\-]\s*(.+)/i.test(l));
+  if (supLabel) {
+    supplierName = supLabel.replace(/^(?:from|supplier|vendor|sold\s*by|m\/s|seller|company)\s*[:\-]\s*/i, '').trim();
+  } else {
+    const headerSkip = /^(tax\s*invoice|invoice|bill\s*of\s*supply|cash\s*memo|estimate|quotation|original|duplicate|gstin|date|sr\.?|page\s*\d|bill\s*to|ship\s*to)/i;
+    const candidate = lines.slice(0, 8).find((l) => !headerSkip.test(l) && /[A-Za-z]{3,}/.test(l) && l.length <= 70);
+    if (candidate) supplierName = candidate.replace(/^M\/s\.?\s*/i, '').trim();
+  }
+
+  // Address (line with Road/Marg/Chowk/Dist/PIN)
+  const addrLine = lines.slice(0, 14).find((l) =>
+    /(road|rd\.?|marg|chowk|bazar|bazaar|market|street|nagar|colony|dist|jharkhand|bihar|delhi|kolkata|ranchi|dhanbad|hazaribagh|\b\d{6}\b)/i.test(l) &&
+    !/^(bill\s*to|ship\s*to)/i.test(l)
+  );
+  const supplierAddress = addrLine ? addrLine.replace(/^(?:address|addr)\s*[:\-]\s*/i, '').trim() : '';
+
+  const items = parseProductsFromText(cleanText);
+  return {
+    supplierName,
+    supplierMobile,
+    supplierGstin,
+    supplierAddress,
+    invoiceNumber,
+    invoiceDate,
+    items,
+  };
+}

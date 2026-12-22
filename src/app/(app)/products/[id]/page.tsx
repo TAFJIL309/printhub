@@ -3,18 +3,37 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Loader2, Sparkles } from 'lucide-react';
+import { useApp } from '@/components/providers/AppProvider';
 import { formatDateTimeIST, formatINR } from '@/lib/format';
 import { Code39Barcode } from '@/components/common/Code39Barcode';
 import { Badge, Button, Card, PageHeader } from '@/components/ui/primitives';
 
 export default function ProductDetailPage() {
   const params = useParams<{ id: string }>();
+  const { toast } = useApp();
   const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [generating, setGenerating] = useState(false);
 
-  useEffect(() => {
-    fetch(`/api/products/${params.id}`).then((r) => r.json()).then(setData);
-  }, [params.id]);
+  const load = () => fetch(`/api/products/${params.id}`, { cache: 'no-store' }).then((r) => r.json()).then(setData);
+  useEffect(() => { load(); }, [params.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const handleAutoImage = async (p: Record<string, unknown>) => {
+    setGenerating(true);
+    try {
+      const res = await fetch('/api/products/auto-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productId: String(p.id), productName: String(p.name) }),
+      });
+      const d = await res.json();
+      if (!res.ok) return toast({ title: d.error || 'Failed', tone: 'error' });
+      toast({ title: 'Auto Photo Generated!', tone: 'success' });
+      load();
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   if (!data?.product) return <div className="py-12 text-center text-sm text-ink-subtle">Loading product...</div>;
   const p = data.product as Record<string, unknown>;
@@ -31,7 +50,15 @@ export default function ProductDetailPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <Card className="p-5 space-y-4">
-          {Boolean(p.image_url) && <img src={String(p.image_url)} alt={String(p.name)} className="w-full h-48 object-cover rounded-2xl border border-surface-border" />}
+          {Boolean(p.image_url) ? (
+            <img src={String(p.image_url)} alt={String(p.name)} className="w-full h-48 object-cover rounded-2xl border border-surface-border" />
+          ) : (
+            <div className="w-full h-40 rounded-2xl border border-dashed border-surface-border bg-surface-low flex items-center justify-center text-xs text-ink-subtle">No product photo yet</div>
+          )}
+          <Button variant="outline" size="sm" className="w-full" disabled={generating} onClick={() => handleAutoImage(p)}>
+            {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin text-purple" /> : <Sparkles className="h-3.5 w-3.5 text-purple" />}
+            {generating ? 'Generating Photo...' : p.image_url ? 'Regenerate Auto Photo' : 'Auto Generate Photo'}
+          </Button>
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div><span className="text-xs text-ink-subtle">MRP</span><div className="font-mono font-bold">{formatINR(Number(p.mrp_paise))}</div></div>
             <div><span className="text-xs text-ink-subtle">Selling Price</span><div className="font-mono font-bold text-emerald-green">{formatINR(Number(p.selling_price_paise))}</div></div>

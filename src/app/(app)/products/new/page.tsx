@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Save } from 'lucide-react';
+import { ArrowLeft, Loader2, Save, Sparkles } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
 import { Button, Card, Input, Label, NumericInput, PageHeader, Select, Textarea } from '@/components/ui/primitives';
 
@@ -12,11 +12,35 @@ export default function AddProductPage() {
   const { toast, selectedBranchId } = useApp();
   const [form, setForm] = useState({
     name: '', sku: `SKU-${Date.now().toString().slice(-5)}`, barcode: '', categoryName: 'Paper & Sheets',
-    brand: '', hsnCode: '', description: '', purchasePriceRupees: 0, mrpRupees: 0,
+    brand: '', hsnCode: '', description: '', imageUrl: '', purchasePriceRupees: 0, mrpRupees: 0,
     sellingPriceRupees: 0, wholesalePriceRupees: 0, openingStock: 10, minStock: 5,
     maxStock: 200, unit: 'pcs', gstRate: 18, rackNumber: '', location: '',
   });
   const [saving, setSaving] = useState(false);
+  const [generatingImg, setGeneratingImg] = useState(false);
+
+  const handleAutoImage = async () => {
+    if (!form.name.trim()) {
+      toast({ title: 'Pehle Product Name likhein (jaise: mug, A4 Paper).', tone: 'warning' });
+      return;
+    }
+    setGeneratingImg(true);
+    try {
+      const res = await fetch('/api/products/auto-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productName: form.name.trim(), category: form.categoryName }),
+      });
+      const d = await res.json();
+      if (!res.ok) return toast({ title: d.error || 'Image generation failed', tone: 'error' });
+      setForm((prev) => ({ ...prev, imageUrl: d.url }));
+      toast({ title: 'Auto Photo Generated!', description: `${d.sizeKb} KB saved cleanly.`, tone: 'success' });
+    } catch {
+      toast({ title: 'Timed out. Try again.', tone: 'error' });
+    } finally {
+      setGeneratingImg(false);
+    }
+  };
 
   const marginPct = form.sellingPriceRupees > 0
     ? (((form.sellingPriceRupees - form.purchasePriceRupees) / form.sellingPriceRupees) * 100).toFixed(1)
@@ -78,6 +102,24 @@ export default function AddProductPage() {
               <Select value={form.gstRate} onChange={(e) => setForm({ ...form, gstRate: Number(e.target.value) })}>
                 {[0, 5, 12, 18, 28].map((r) => <option key={r} value={r}>{r}%</option>)}
               </Select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 p-3 rounded-2xl bg-surface-low border border-surface-border">
+            <div className="h-20 w-20 rounded-xl overflow-hidden border border-surface-border bg-white flex items-center justify-center shrink-0">
+              {form.imageUrl ? (
+                <img src={form.imageUrl} alt={form.name || 'Preview'} className="w-full h-full object-cover" />
+              ) : (
+                <Sparkles className="h-6 w-6 text-purple/60" />
+              )}
+            </div>
+            <div className="space-y-1.5 flex-1 min-w-[200px]">
+              <div className="text-xs font-bold text-ink">Product Photo (Auto-Generate from Product Name)</div>
+              <p className="text-[11px] text-ink-subtle">Product name likhne ke baad button dabayein — studio white-background photo apne aap ban jayegi.</p>
+              <Button type="button" variant="outline" size="sm" onClick={handleAutoImage} disabled={generatingImg}>
+                {generatingImg ? <Loader2 className="h-3.5 w-3.5 animate-spin text-purple" /> : <Sparkles className="h-3.5 w-3.5 text-purple" />}
+                {generatingImg ? 'Generating Photo...' : form.imageUrl ? 'Regenerate Photo' : 'Auto Generate Photo'}
+              </Button>
             </div>
           </div>
 

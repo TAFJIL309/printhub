@@ -80,7 +80,142 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, id, returnNumber }, { status: 201 });
     }
 
-    const parsed = purchaseSchema.safeParse(body);
+    // Smart Auto-Resolve: auto-create missing Supplier and/or Products from scanned PDF/Excel/Photo bill
+    let resolvedSupplierId = String(body.supplierId || '').trim();
+    let autoCreatedSupplier = false;
+    let autoCreatedProducts = 0;
+
+    if (!resolvedSupplierId && body.autoSupplier && typeof body.autoSupplier === 'object') {
+      const sup = body.autoSupplier as Record<string, unknown>;
+      const supName = String(sup.name || '').trim();
+      const supMobile = String(sup.mobile || '').replace(/\D/g, '').slice(-10);
+      const supGstin = String(sup.gstin || '').trim().toUpperCase();
+      const supAddr = String(sup.address || '').trim();
+
+      if (!supName && !supMobile && !supGstin) {
+        return NextResponse.json({ error: 'Select a supplier or provide scanned supplier details.' }, { status: 400 });
+      }
+
+      let foundSup: { id: string } | undefined;
+      if (supGstin) {
+        foundSup = await db
+          .prepare('SELECT id FROM suppliers WHERE business_id = ? AND upper(COALESCE(gstin,\'\')) = ? AND deleted_at IS NULL LIMIT 1')
+          .get<{ id: string }>(auth.user.businessId, supGstin);
+      }
+      if (!foundSup && supMobile.length === 10) {
+        foundSup = await db
+          .prepare("SELECT id FROM suppliers WHERE business_id = ? AND replace(replace(replace(COALESCE(mobile,''),' ',''),'-',''),'+','') LIKE ? AND deleted_at IS NULL LIMIT 1")
+          .get<{ id: string }>(auth.user.businessId, `%${supMobile}`);
+      }
+      if (!foundSup && supName) {
+        foundSup = await db
+          .prepare('SELECT id FROM suppliers WHERE business_id = ? AND lower(name) = lower(?) AND deleted_at IS NULL LIMIT 1')
+          .get<{ id: string }>(auth.user.businessId, supName);
+      }
+
+      if (foundSup) {
+        resolvedSupplierId = foundSup.id;
+      } else {
+        const sCount = Number((await db.prepare('SELECT COUNT(*) AS c FROM suppliers WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
+        resolvedSupplierId = crypto.randomUUID();
+        await db
+          .prepare(
+            `INSERT INTO suppliers (id, business_id, supplier_code, name, company_name, mobile, whatsapp, address, gstin, opening_balance_paise, outstanding_paise)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0)`
+          )
+          .run(
+            resolvedSupplierId,
+            auth.user.businessId,
+            `SUP-${String(sCount + 1).padStart(3, '0')}`,
+            supName || `Supplier ${supMobile || sCount + 1}`,
+            supName || null,
+            supMobile || null,
+            supMobile || null,
+            supAddr || null,
+            supGstin || null
+          );
+        autoCreatedSupplier = true;
+      }
+    }
+
+    const branchId = String(body.branchId || auth.user.defaultBranchId || '').trim() ||
+      (await db.prepare('SELECT id FROM branches WHERE business_id = ? ORDER BY is_head_office DESC, code ASC LIMIT 1').get<{ id: string }>(auth.user.businessId))?.id || '';
+
+    const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+    const resolvedItems = [];
+    for (let i = 0; i < rawItems.length; i++) {
+      const it = rawItems[i];
+      const itemType = it.itemType === 'raw_material' ? 'raw_material' : 'product';
+      let itemId = String(it.itemId || '').trim();
+      const itemName = String(it.itemName || '').trim();
+      const unitCost = Math.max(0, Number(it.unitPriceRupees || 0));
+      const unit = String(it.unit || 'pcs');
+      const taxRate = Math.max(0, Number(it.taxRate || 0));
+
+      if (!itemId && itemName) {
+        if (itemType === 'raw_material') {
+          const rm = await db
+            .prepare('SELECT id FROM raw_materials WHERE business_id = ? AND lower(name) = lower(?) LIMIT 1')
+            .get<{ id: string }>(auth.user.businessId, itemName);
+          if (rm) {
+            itemId = rm.id;
+          } else {
+            itemId = crypto.randomUUID();
+            await db
+              .prepare(
+                `INSERT INTO raw_materials (id, business_id, code, name, material_type, unit, cost_per_unit_paise, current_qty, min_qty)
+                 VALUES (?, ?, ?, ?, 'flex_roll', ?, ?, 0, 10)`
+              )
+              .run(itemId, auth.user.businessId, `RM-${Date.now().toString().slice(-5)}-${i}`, itemName, unit, toPaise(unitCost));
+            autoCreatedProducts++;
+          }
+        } else {
+          const prod = await db
+            .prepare('SELECT id FROM products WHERE business_id = ? AND lower(name) = lower(?) AND deleted_at IS NULL LIMIT 1')
+            .get<{ id: string }>(auth.user.businessId, itemName);
+          if (prod) {
+            itemId = prod.id;
+          } else {
+            itemId = crypto.randomUUID();
+            const sku = String(it.sku || `SKU-${Date.now().toString().slice(-5)}-${i + 1}`);
+            const barcode = `PH${Date.now().toString().slice(-7)}${i}`;
+            const costP = toPaise(unitCost);
+            const sellP = Math.max(costP, toPaise(Math.round(unitCost * 1.2)));
+            // opening_stock = 0 so receivePurchaseAtomic adds the exact purchased qty once
+            await db
+              .prepare(
+                `INSERT INTO products (id, business_id, supplier_id, sku, barcode, name, purchase_price_paise, cost_price_paise, mrp_paise, selling_price_paise, wholesale_price_paise, opening_stock, min_stock, max_stock, unit, gst_rate, is_active)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 5, 200, ?, ?, 1)`
+              )
+              .run(itemId, auth.user.businessId, resolvedSupplierId || null, sku, barcode, itemName, costP, costP, sellP, sellP, costP, unit, taxRate);
+            await db
+              .prepare("INSERT INTO inventory (id, business_id, branch_id, item_type, item_id, qty_on_hand, avg_cost_paise) VALUES (?, ?, ?, 'product', ?, 0, ?)")
+              .run(crypto.randomUUID(), auth.user.businessId, branchId, itemId, costP);
+            await db
+              .prepare("INSERT INTO product_barcodes (id, product_id, barcode, format, is_primary) VALUES (?, ?, ?, 'CODE128', 1)")
+              .run(crypto.randomUUID(), itemId, barcode);
+            autoCreatedProducts++;
+          }
+        }
+      }
+
+      resolvedItems.push({
+        itemType,
+        itemId,
+        itemName: itemName || 'Item',
+        qty: Number(it.qty || 0),
+        unitPriceRupees: unitCost,
+        discountRupees: Number(it.discountRupees || 0),
+        taxRate,
+      });
+    }
+
+    const parsed = purchaseSchema.safeParse({
+      ...body,
+      branchId,
+      supplierId: resolvedSupplierId,
+      items: resolvedItems,
+    });
     if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid purchase' }, { status: 400 });
     const result = await receivePurchaseAtomic(db, {
       ...parsed.data,
@@ -88,7 +223,10 @@ export async function POST(req: Request) {
       userId: auth.user.userId,
       userName: auth.user.name,
     });
-    return NextResponse.json({ ok: true, ...result }, { status: 201 });
+    return NextResponse.json(
+      { ok: true, ...result, autoCreatedSupplier, autoCreatedProducts },
+      { status: 201 }
+    );
   } catch (err) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
   }
