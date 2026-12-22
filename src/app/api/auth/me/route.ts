@@ -13,7 +13,6 @@ import { getPgPool } from '@/lib/db/postgres';
 import { checkGoogleAuthEnabled, getBackendStatus } from '@/lib/supabase/status';
 
 export async function GET(req: Request) {
-  const backend = getBackendStatus();
   const jar = await cookies();
   const hadSessionCookie = Boolean(jar.get('ph_session')?.value);
   const [authState, googleAuthEnabled] = await Promise.all([
@@ -24,7 +23,7 @@ export async function GET(req: Request) {
   // Never clear cookie on transient DB/network errors — keep user signed in
   if (authState.status === 'error') {
     return NextResponse.json(
-      { authenticated: false, transientError: true, googleAuthEnabled, backend },
+      { authenticated: false, transientError: true, googleAuthEnabled },
       { status: 503, headers: { 'Cache-Control': 'no-store' } }
     );
   }
@@ -42,7 +41,7 @@ export async function GET(req: Request) {
       setupRequired = false;
     }
     const res = NextResponse.json(
-      { authenticated: false, setupRequired, googleAuthEnabled, backend },
+      { authenticated: false, setupRequired, googleAuthEnabled },
       { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
     if (hadSessionCookie) {
@@ -52,6 +51,7 @@ export async function GET(req: Request) {
   }
 
   const user = authState.user;
+  const backend = getBackendStatus();
   let business: unknown = null;
   let branches: unknown[] = [];
   let unreadNotifications = 0;

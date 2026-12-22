@@ -4,7 +4,6 @@ import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
-  AlertTriangle,
   ArrowRight,
   ChevronDown,
   ChevronUp,
@@ -60,7 +59,6 @@ function LoginContent() {
 
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
-  const [dbReady, setDbReady] = useState<boolean>(true);
   const [setupRequired, setSetupRequired] = useState(false);
   const [error, setError] = useState('');
 
@@ -94,10 +92,6 @@ function LoginContent() {
         if (!active) return;
         setSetupRequired(Boolean(d.setupRequired));
         setGoogleEnabled(Boolean(d.googleAuthEnabled));
-        // Warn when running on Vercel without DATABASE_URL configured
-        if (d.backend && d.backend.supabaseConfigured && d.backend.databaseUrlConfigured === false) {
-          setDbReady(false);
-        }
       })
       .catch(() => {
         if (active) setGoogleEnabled(false);
@@ -278,16 +272,6 @@ function LoginContent() {
               Sign in once with your authorized Google account — aap jab tak Logout nahi karenge, logged in rahenge.
             </p>
           </div>
-
-          {!dbReady && (
-            <div className="rounded-2xl bg-amber-500/10 border border-amber-500/35 px-4 py-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5">
-              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
-              <div>
-                <strong className="block mb-0.5">Server Database Connection Incomplete</strong>
-                Hosting environment me <code>DATABASE_URL</code> aur <code>DATABASE_BACKEND=supabase</code> add karke redeploy karein.
-              </div>
-            </div>
-          )}
 
           {setupRequired && (
             <Link

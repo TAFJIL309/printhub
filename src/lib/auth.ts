@@ -16,12 +16,19 @@ export const PERSISTENT_SESSION_MAX_AGE = PERSISTENT_SESSION_DAYS * 24 * 60 * 60
 /** Renew DB expiry + cookie whenever less than 300 days remain. */
 export const SESSION_RENEW_THRESHOLD_MS = 300 * 24 * 60 * 60 * 1000;
 
+const globalForSecret = globalThis as typeof globalThis & { __phEphemeralSecret?: string };
+
 function getSessionSecret(): string {
-  return (
-    process.env.SESSION_SECRET ||
-    process.env.SUPABASE_JWT_SECRET ||
-    'printhub-local-dev-secret-change-in-production-825405'
-  );
+  const envSecret = process.env.SESSION_SECRET?.trim() || process.env.SUPABASE_JWT_SECRET?.trim();
+  if (envSecret) return envSecret;
+  if (process.env.VERCEL) {
+    throw new Error('SESSION_SECRET or SUPABASE_JWT_SECRET must be set in production environment.');
+  }
+  // Local-only ephemeral random key (zero hardcoded secrets in source code)
+  if (!globalForSecret.__phEphemeralSecret) {
+    globalForSecret.__phEphemeralSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return globalForSecret.__phEphemeralSecret;
 }
 
 export function isSecureRequest(req?: Request): boolean {
