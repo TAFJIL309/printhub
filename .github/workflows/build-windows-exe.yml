@@ -1,0 +1,118 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'Optional default HTTPS server URL to pre-configure (leave blank for Setup Screen)'
+        required: false
+        default: ''
+        type: string
+      release_tag:
+        description: 'GitHub Release tag name'
+        required: false
+        default: 'v1.0.0'
+        type: string
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Optionally pre-configure server URL
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.app_url != '' }}
+        shell: pwsh
+        env:
+          INPUT_APP_URL: ${{ inputs.app_url }}
+        run: |
+          @'
+          const fs = require('node:fs');
+          const raw = (process.env.INPUT_APP_URL || '').trim().replace(/\/+$/, '');
+          const u = new URL(raw);
+          if (u.protocol !== 'https:' && !(u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1'))) {
+            throw new Error('app_url must be HTTPS (or http://localhost)');
+          }
+          fs.writeFileSync('config.json', JSON.stringify({ appUrl: u.origin }, null, 2) + '\n', 'utf8');
+          console.log('Configured desktop/config.json ->', u.origin);
+          '@ | node
+
+      - name: Validate desktop scripts
+        shell: pwsh
+        run: |
+          node --check main.js
+          node --check preload.js
+          node -e "JSON.parse(require('node:fs').readFileSync('package.json','utf8')); console.log('package.json OK')"
+          node -e "JSON.parse(require('node:fs').readFileSync('config.json','utf8')); console.log('config.json OK')"
+
+      - name: Install desktop dependencies
+        shell: pwsh
+        run: npm install --no-audit --no-fund
+
+      - name: Build Windows Installer & Portable EXE
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis portable --x64 --publish never
+
+      - name: Verify generated EXE files
+        shell: pwsh
+        run: |
+          $exes = Get-ChildItem -Path dist -Filter '*.exe' -File
+          if (-not $exes -or $exes.Count -lt 2) {
+            Write-Error "Expected both Installer and Portable EXE files in desktop/dist"
+            Get-ChildItem -Path dist -Force | Format-Table -AutoSize
+            exit 1
+          }
+          $exes | Select-Object Name, @{Name='SizeMB';Expression={[math]::Round($_.Length/1MB,2)}} | Format-Table -AutoSize
+
+      - name: Upload EXE build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PRINT-HUB-ERP-Windows-EXE
+          path: |
+            desktop/dist/*.exe
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          $tag = if ($env:EVENT_NAME -eq 'push' -and $env:REF_NAME -like 'v*') { $env:REF_NAME } elseif ($env:INPUT_TAG) { $env:INPUT_TAG } else { 'v1.0.0' }
+          $exes = @(Get-ChildItem -Path dist -Filter '*.exe' -File | Select-Object -ExpandProperty FullName)
+          gh release view $tag -R $env:GITHUB_REPOSITORY 2>&1 | Out-Null
+          $exists = ($LASTEXITCODE -eq 0)
+          if ($exists) {
+            gh release upload $tag -R $env:GITHUB_REPOSITORY @exes --clobber
+          } else {
+            $notes = @(
+              "## PRINT HUB - Smart ERP Pro (Windows Desktop App $tag)",
+              "",
+              '- **Installer:** `PRINT-HUB-ERP-Setup-1.0.0.exe` (Desktop + Start Menu shortcut + Uninstall)',
+              '- **Portable:** `PRINT-HUB-ERP-Portable-1.0.0.exe` (No install needed, direct double-click)',
+              '- **Safe Cloud Wrapper:** Zero database keys or secrets inside the .exe',
+              '- First launch asks for your live HTTPS URL (press `Ctrl+Shift+U` anytime to change URL).'
+            ) -join "`n"
+            gh release create $tag -R $env:GITHUB_REPOSITORY @exes --title "PRINT HUB ERP $tag (Windows .exe)" --notes $notes
+          }

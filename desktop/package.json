@@ -38,10 +38,10 @@
           "arch": ["x64"]
         }
       ],
-      "icon": "build/icon.png",
-      "artifactName": "PRINT-HUB-ERP-Setup-${version}.${ext}"
+      "icon": "build/icon.png"
     },
     "nsis": {
+      "artifactName": "PRINT-HUB-ERP-Setup-${version}.${ext}",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
