@@ -1,16 +1,35 @@
 import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
-import { clearSessionCookie, getCurrentUser } from '@/lib/auth';
+import {
+  clearSessionCookie,
+  getCurrentUserState,
+  PERSISTENT_SESSION_MS,
+  SESSION_RENEW_THRESHOLD_MS,
+  setSessionCookies,
+  signSessionToken,
+} from '@/lib/auth';
 import { getAsyncDb, isPostgresMode } from '@/lib/db/adapter';
 import { getPgPool } from '@/lib/db/postgres';
-import { getBackendStatus } from '@/lib/supabase/status';
+import { checkGoogleAuthEnabled, getBackendStatus } from '@/lib/supabase/status';
 
-export async function GET() {
+export async function GET(req: Request) {
   const backend = getBackendStatus();
   const jar = await cookies();
   const hadSessionCookie = Boolean(jar.get('ph_session')?.value);
-  const user = await getCurrentUser();
-  if (!user) {
+  const [authState, googleAuthEnabled] = await Promise.all([
+    getCurrentUserState(),
+    checkGoogleAuthEnabled(),
+  ]);
+
+  // Never clear cookie on transient DB/network errors — keep user signed in
+  if (authState.status === 'error') {
+    return NextResponse.json(
+      { authenticated: false, transientError: true, googleAuthEnabled, backend },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  if (authState.status === 'unauthenticated') {
     let setupRequired = false;
     try {
       const prodDb = getAsyncDb('production');
@@ -23,7 +42,7 @@ export async function GET() {
       setupRequired = false;
     }
     const res = NextResponse.json(
-      { authenticated: false, setupRequired, backend },
+      { authenticated: false, setupRequired, googleAuthEnabled, backend },
       { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
     if (hadSessionCookie) {
@@ -32,6 +51,7 @@ export async function GET() {
     return res;
   }
 
+  const user = authState.user;
   let business: unknown = null;
   let branches: unknown[] = [];
   let unreadNotifications = 0;
@@ -71,22 +91,45 @@ export async function GET() {
     unreadNotifications = Number(unreadRow?.cnt || 0);
   }
 
-  return NextResponse.json({
-    authenticated: true,
-    user: {
-      id: user.userId,
-      name: user.name,
-      email: user.email,
-      mobile: user.mobile,
-      isOwner: user.isOwner,
-      defaultBranchId: user.defaultBranchId,
-      roles: user.roles,
-      permissions: Array.from(user.permissions),
+  const res = NextResponse.json(
+    {
+      authenticated: true,
+      googleAuthEnabled,
+      user: {
+        id: user.userId,
+        name: user.name,
+        email: user.email,
+        mobile: user.mobile,
+        isOwner: user.isOwner,
+        defaultBranchId: user.defaultBranchId,
+        roles: user.roles,
+        permissions: Array.from(user.permissions),
+      },
+      workspaceMode: user.workspaceMode,
+      business,
+      branches,
+      unreadNotifications,
+      backend,
     },
-    workspaceMode: user.workspaceMode,
-    business,
-    branches,
-    unreadNotifications,
-    backend: getBackendStatus(),
-  });
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
+
+  // Sliding renewal: keep active users logged in forever (365-day rolling window)
+  if (authState.expiresAtMs - Date.now() < SESSION_RENEW_THRESHOLD_MS) {
+    const nextExpMs = Date.now() + PERSISTENT_SESSION_MS;
+    const db = getAsyncDb(user.workspaceMode);
+    db.prepare('UPDATE user_sessions SET expires_at = ?, last_active_at = datetime(\'now\') WHERE id = ?')
+      .run(new Date(nextExpMs).toISOString(), user.sessionId)
+      .catch(() => undefined);
+    const refreshedToken = signSessionToken({
+      sid: user.sessionId,
+      uid: user.userId,
+      bid: user.businessId,
+      mode: user.workspaceMode,
+      exp: nextExpMs,
+    });
+    setSessionCookies(res, refreshedToken, user.workspaceMode, true, req);
+  }
+
+  return res;
 }

@@ -1,10 +1,13 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import {
+  AlertTriangle,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   Eye,
   EyeOff,
   Lock,
@@ -16,22 +19,57 @@ import {
 } from 'lucide-react';
 import { PrintHubLogo } from '@/components/brand/PrintHubLogo';
 import { useApp } from '@/components/providers/AppProvider';
+import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import { Button, Input, Label } from '@/components/ui/primitives';
 
-export default function LoginPage() {
+function GoogleIcon({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+      />
+    </svg>
+  );
+}
+
+const ERROR_MESSAGES: Record<string, string> = {
+  unauthorized: 'Ye Google account PRINT HUB ke authorized list me nahi hai. Owner email se login karein.',
+  inactive: 'Ye account disabled hai. Kripya Owner se contact karein.',
+  no_business: 'Shop setup pending hai. Pehle Setup complete karein.',
+  google_disabled: 'Google Sign-In abhi server par activate nahi hua hai.',
+  oauth_failed: 'Google Sign-In complete nahi ho paya. Kripya dobara try karein.',
+};
+
+function LoginContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { user, loadingAuth, refreshSession, toast, theme, setTheme } = useApp();
+
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
+  const [dbReady, setDbReady] = useState<boolean>(true);
+  const [setupRequired, setSetupRequired] = useState(false);
+  const [error, setError] = useState('');
+
+  // Optional backup password drawer (hidden by default so login screen stays 1-button Google)
+  const [showBackup, setShowBackup] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [rememberMe, setRememberMe] = useState(true);
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [setupRequired, setSetupRequired] = useState(false);
-
-  const emailTypoFix = /@((gamil|gmial|gmal|gmai)\.com|gmail\.con)$/i.test(email.trim())
-    ? email.trim().replace(/@.+$/, '@gmail.com')
-    : null;
 
   useEffect(() => {
     if (!loadingAuth && user) {
@@ -40,14 +78,30 @@ export default function LoginPage() {
   }, [loadingAuth, user, router]);
 
   useEffect(() => {
+    const errKey = searchParams.get('error');
+    if (errKey) {
+      const badEmail = searchParams.get('email');
+      const base = ERROR_MESSAGES[errKey] || 'Sign-in failed. Please try again.';
+      setError(badEmail ? `${base} (${badEmail})` : base);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
     let active = true;
     fetch('/api/auth/me', { cache: 'no-store' })
       .then((r) => r.json())
       .then((d) => {
         if (!active) return;
         setSetupRequired(Boolean(d.setupRequired));
+        setGoogleEnabled(Boolean(d.googleAuthEnabled));
+        // Warn when running on Vercel without DATABASE_URL configured
+        if (d.backend && d.backend.supabaseConfigured && d.backend.databaseUrlConfigured === false) {
+          setDbReady(false);
+        }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (active) setGoogleEnabled(false);
+      });
     return () => {
       active = false;
     };
@@ -55,7 +109,40 @@ export default function LoginPage() {
 
   const isDark = theme === 'dark';
 
-  const handleLogin = async (e: React.FormEvent) => {
+  const handleGoogleLogin = async () => {
+    setError('');
+    const supabase = createSupabaseBrowserClient();
+    if (!supabase) {
+      setError('Google Sign-In configuration missing on server.');
+      return;
+    }
+    setGoogleLoading(true);
+    try {
+      const redirectTo = `${window.location.origin}/auth/callback`;
+      const { error: oauthErr } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo,
+          queryParams: {
+            prompt: 'select_account',
+          },
+        },
+      });
+      if (oauthErr) {
+        setError(
+          oauthErr.message?.toLowerCase().includes('provider')
+            ? 'Google Sign-In abhi enable nahi hua hai. Neeche Backup Password Login use karein ya Admin se Google Sign-In enable karwayein.'
+            : oauthErr.message || 'Unable to start Google Sign-In.'
+        );
+        setGoogleLoading(false);
+      }
+    } catch {
+      setError('Unable to reach authentication server. Please try again.');
+      setGoogleLoading(false);
+    }
+  };
+
+  const handleBackupLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
@@ -66,7 +153,7 @@ export default function LoginPage() {
         body: JSON.stringify({
           email: email.trim(),
           password,
-          rememberMe,
+          rememberMe: true,
           workspaceMode: 'production',
         }),
       });
@@ -78,13 +165,13 @@ export default function LoginPage() {
       }
       const ok = await refreshSession();
       if (!ok) {
-        setError('Login succeeded, but your browser did not save the session cookie. Please refresh (Ctrl+F5) and try again.');
+        setError('Login succeeded, but your browser did not save the session cookie. Please refresh and try again.');
         setLoading(false);
         return;
       }
       toast({
         title: `Welcome back, ${data.user.name}!`,
-        description: 'Signed in to PRINT HUB Workspace',
+        description: 'Signed in permanently until you logout',
         tone: 'success',
       });
       router.replace('/dashboard');
@@ -99,7 +186,6 @@ export default function LoginPage() {
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-surface">
       {/* Left Brand Showcase Panel */}
       <div className="hidden lg:flex lg:col-span-6 relative bg-[#020B24] text-white flex-col justify-between p-10 overflow-hidden">
-        {/* Subtle CMYK ambient glow */}
         <div className="absolute -top-24 -left-24 h-80 w-80 rounded-full bg-cyan-500/20 blur-3xl pointer-events-none" />
         <div className="absolute bottom-10 -right-20 h-96 w-96 rounded-full bg-magenta/20 blur-3xl pointer-events-none" />
         <div className="absolute top-1/2 left-1/3 h-64 w-64 rounded-full bg-electric-blue/15 blur-3xl pointer-events-none" />
@@ -121,7 +207,7 @@ export default function LoginPage() {
 
           <div className="space-y-3">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/25 text-xs font-semibold text-cyan-200">
-              <ShieldCheck className="h-3.5 w-3.5" /> Enterprise RBAC &amp; ACID Transactions
+              <ShieldCheck className="h-3.5 w-3.5" /> One-Tap Google Login · Auto-Update
             </div>
             <h2 className="font-display font-extrabold text-3xl leading-tight tracking-tight">
               Your Complete Print Shop Command Center
@@ -133,12 +219,12 @@ export default function LoginPage() {
 
           <div className="grid grid-cols-3 gap-3 max-w-lg">
             <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3.5 backdrop-blur-sm">
-              <div className="font-display font-bold text-xl text-cyan">36+</div>
+              <div className="font-display font-bold text-xl text-cyan">44+</div>
               <div className="text-[11px] text-slate-300 mt-0.5">Print Services</div>
             </div>
             <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3.5 backdrop-blur-sm">
-              <div className="font-display font-bold text-xl text-magenta">100%</div>
-              <div className="text-[11px] text-slate-300 mt-0.5">Cloud Backed</div>
+              <div className="font-display font-bold text-xl text-magenta">Always</div>
+              <div className="text-[11px] text-slate-300 mt-0.5">Stay Logged In</div>
             </div>
             <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3.5 backdrop-blur-sm">
               <div className="font-display font-bold text-xl text-golden-yellow">3</div>
@@ -155,7 +241,6 @@ export default function LoginPage() {
 
       {/* Right Sign-In Panel */}
       <div className="lg:col-span-6 relative flex flex-col justify-center items-center p-5 sm:p-10">
-        {/* Top-right Theme Toggle */}
         <button
           type="button"
           onClick={() => setTheme(isDark ? 'light' : 'dark')}
@@ -190,11 +275,20 @@ export default function LoginPage() {
               Welcome back
             </h1>
             <p className="text-sm text-ink-subtle">
-              Sign in with your PRINT HUB account to open your dashboard.
+              Sign in once with your authorized Google account — aap jab tak Logout nahi karenge, logged in rahenge.
             </p>
           </div>
 
-          {/* First-Time Setup Callout when database has zero businesses */}
+          {!dbReady && (
+            <div className="rounded-2xl bg-amber-500/10 border border-amber-500/35 px-4 py-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
+              <div>
+                <strong className="block mb-0.5">Server Database Connection Incomplete</strong>
+                Hosting environment me <code>DATABASE_URL</code> aur <code>DATABASE_BACKEND=supabase</code> add karke redeploy karein.
+              </div>
+            </div>
+          )}
+
           {setupRequired && (
             <Link
               href="/setup"
@@ -213,98 +307,104 @@ export default function LoginPage() {
             </Link>
           )}
 
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <Label htmlFor="login-email">Email Address</Label>
-              <div className="relative">
-                <Mail className="h-4 w-4 text-ink-subtle absolute left-3.5 top-3" />
-                <Input
-                  id="login-email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="pl-10 h-11"
-                  placeholder="printhub725@gmail.com"
-                />
-              </div>
-              {emailTypoFix && (
-                <button
-                  type="button"
-                  onClick={() => setEmail(emailTypoFix)}
-                  className="mt-1.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:underline"
-                >
-                  Spelling check: Use {emailTypoFix}?
-                </button>
-              )}
+          {error && (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:text-red-300"
+            >
+              {error}
             </div>
+          )}
 
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <Label htmlFor="login-password" className="mb-0">Password</Label>
-                <Link href="/forgot-password" className="text-xs font-semibold text-electric-blue hover:underline">
-                  Forgot password?
-                </Link>
-              </div>
-              <div className="relative">
-                <Lock className="h-4 w-4 text-ink-subtle absolute left-3.5 top-3" />
-                <Input
-                  id="login-password"
-                  type={showPass ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="pl-10 pr-10 h-11"
-                  placeholder="Enter your password"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPass((s) => !s)}
-                  aria-label={showPass ? 'Hide password' : 'Show password'}
-                  className="absolute right-3 top-3 text-ink-subtle hover:text-ink transition-colors"
-                >
-                  {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
-            </div>
+          {/* Primary Google Sign-In Button */}
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={handleGoogleLogin}
+              disabled={googleLoading}
+              className="w-full h-12 rounded-2xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-center gap-3 shadow-sm hover:shadow-md transition-all disabled:opacity-60"
+            >
+              <GoogleIcon className="h-5 w-5 shrink-0" />
+              <span>{googleLoading ? 'Opening Google Sign-In...' : 'Continue with Google'}</span>
+            </button>
 
-            <div className="flex items-center justify-between text-xs pt-0.5">
-              <label className="flex items-center gap-2 text-ink-muted cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => setRememberMe(e.target.checked)}
-                  className="rounded accent-electric-blue"
-                />
-                Keep me signed in (30 days)
-              </label>
-              <Link href="/setup" className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline">
-                Setup account →
-              </Link>
-            </div>
-
-            {error && (
-              <div
-                role="alert"
-                className="rounded-xl bg-red-500/10 border border-red-500/30 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:text-red-300"
-              >
-                {error}
+            {googleEnabled === false && (
+              <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
+                <strong>One-time setup pending:</strong> Google Sign-In activate karne ke liye Auth dashboard me Google provider enable karein. Tab tak neeche backup login open kar sakte hain.
               </div>
             )}
-
-            <Button type="submit" size="lg" className="w-full h-11 shadow-sm" disabled={loading}>
-              {loading ? 'Signing in...' : 'Sign In'} <ArrowRight className="h-4 w-4" />
-            </Button>
-          </form>
+          </div>
 
           <div className="rounded-2xl bg-surface-low border border-surface-border p-3.5 text-[11px] text-ink-subtle leading-relaxed flex items-start gap-2.5">
             <ShieldCheck className="h-4 w-4 text-emerald-green shrink-0 mt-0.5" />
             <div>
-              <strong className="text-ink">Protected Workspace</strong>{' '}
-              with scrypt password hashing, httpOnly sessions, and server-side RBAC. Google Login &amp; Mobile OTP activate automatically when configured.
+              <strong className="text-ink">Always Stay Signed In &amp; Protected</strong> — Sirf authorized PRINT HUB email accounts hi login kar sakte hain. Ek baar login ke baad automatic logout nahi hoga (jab tak aap Logout button na dabayein).
             </div>
+          </div>
+
+          {/* Discrete collapsed backup password drawer (never clutters main Google Sign-In screen) */}
+          <div className="pt-1 border-t border-surface-border">
+            <button
+              type="button"
+              onClick={() => setShowBackup((s) => !s)}
+              className="w-full flex items-center justify-center gap-1.5 text-[11px] font-medium text-ink-subtle hover:text-ink py-1 transition-colors"
+            >
+              <span>{showBackup ? 'Hide backup password login' : 'Owner backup password login'}</span>
+              {showBackup ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
+
+            {showBackup && (
+              <form onSubmit={handleBackupLogin} className="space-y-3.5 pt-3">
+                <div>
+                  <Label htmlFor="login-email">Email Address</Label>
+                  <div className="relative">
+                    <Mail className="h-4 w-4 text-ink-subtle absolute left-3.5 top-3" />
+                    <Input
+                      id="login-email"
+                      type="email"
+                      autoComplete="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="pl-10 h-10"
+                      placeholder="printhub725@gmail.com"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <Label htmlFor="login-password" className="mb-0">Password</Label>
+                    <Link href="/forgot-password" className="text-[11px] font-semibold text-electric-blue hover:underline">
+                      Forgot password?
+                    </Link>
+                  </div>
+                  <div className="relative">
+                    <Lock className="h-4 w-4 text-ink-subtle absolute left-3.5 top-3" />
+                    <Input
+                      id="login-password"
+                      type={showPass ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="pl-10 pr-10 h-10"
+                      placeholder="Enter your password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPass((s) => !s)}
+                      aria-label={showPass ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-2.5 text-ink-subtle hover:text-ink transition-colors"
+                    >
+                      {showPass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+                <Button type="submit" size="md" className="w-full" disabled={loading}>
+                  {loading ? 'Signing in...' : 'Sign In with Password'} <ArrowRight className="h-4 w-4" />
+                </Button>
+              </form>
+            )}
           </div>
 
           <div className="lg:hidden text-center text-[11px] text-ink-subtle">
@@ -313,5 +413,13 @@ export default function LoginPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-surface" />}>
+      <LoginContent />
+    </Suspense>
   );
 }

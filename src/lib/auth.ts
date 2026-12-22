@@ -9,6 +9,13 @@ const SESSION_COOKIE = 'ph_session';
 const WORKSPACE_COOKIE = 'ph_workspace';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Persistent login duration — stays signed in until user explicitly clicks Logout (365 days, sliding renewed). */
+export const PERSISTENT_SESSION_DAYS = 365;
+export const PERSISTENT_SESSION_MS = PERSISTENT_SESSION_DAYS * 24 * 60 * 60 * 1000;
+export const PERSISTENT_SESSION_MAX_AGE = PERSISTENT_SESSION_DAYS * 24 * 60 * 60;
+/** Renew DB expiry + cookie whenever less than 300 days remain. */
+export const SESSION_RENEW_THRESHOLD_MS = 300 * 24 * 60 * 60 * 1000;
+
 function getSessionSecret(): string {
   return process.env.SESSION_SECRET || 'printhub-local-dev-secret-change-in-production-825405';
 }
@@ -96,16 +103,21 @@ export async function getWorkspaceModeFromCookie(): Promise<WorkspaceMode> {
   return jar.get(WORKSPACE_COOKIE)?.value === 'production' ? 'production' : 'demo';
 }
 
-export async function getCurrentUser(): Promise<AuthUserContext | null> {
+export type AuthStateResult =
+  | { status: 'authenticated'; user: AuthUserContext; expiresAtMs: number }
+  | { status: 'unauthenticated' }
+  | { status: 'error' };
+
+export async function getCurrentUserState(): Promise<AuthStateResult> {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
   const payload = verifySessionToken(token);
-  if (!payload) return null;
+  if (!payload) return { status: 'unauthenticated' };
 
   // Reject stale SQLite demo cookies or malformed non-UUID IDs when running on PostgreSQL
   if (isPostgresMode()) {
     if (payload.mode !== 'production' || !UUID_RE.test(payload.sid) || !UUID_RE.test(payload.uid)) {
-      return null;
+      return { status: 'unauthenticated' };
     }
   }
 
@@ -146,30 +158,40 @@ export async function getCurrentUser(): Promise<AuthUserContext | null> {
         .all<{ slug: string; perm_key: string | null }>(payload.uid),
     ]);
 
-    if (!row || row.revoked_at) return null;
-    if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) return null;
-    if (!row.is_active || row.deleted_at) return null;
+    if (!row || row.revoked_at) return { status: 'unauthenticated' };
+    const expiresAtMs = row.expires_at ? new Date(row.expires_at).getTime() : payload.exp;
+    if (expiresAtMs <= Date.now()) return { status: 'unauthenticated' };
+    if (!row.is_active || row.deleted_at) return { status: 'unauthenticated' };
 
     const roles = Array.from(new Set(roleRows.map((r) => r.slug)));
     const permissions = new Set(roleRows.map((r) => r.perm_key).filter(Boolean) as string[]);
 
     return {
-      sessionId: row.sid,
-      userId: row.id,
-      businessId: row.business_id,
-      workspaceMode: payload.mode,
-      name: row.name,
-      email: row.email,
-      mobile: row.mobile,
-      isOwner: Boolean(row.is_owner),
-      defaultBranchId: row.default_branch_id,
-      roles,
-      permissions,
+      status: 'authenticated',
+      expiresAtMs,
+      user: {
+        sessionId: row.sid,
+        userId: row.id,
+        businessId: row.business_id,
+        workspaceMode: payload.mode,
+        name: row.name,
+        email: row.email,
+        mobile: row.mobile,
+        isOwner: Boolean(row.is_owner),
+        defaultBranchId: row.default_branch_id,
+        roles,
+        permissions,
+      },
     };
   } catch (err) {
-    console.error('[auth] getCurrentUser lookup failed:', err instanceof Error ? err.message : err);
-    return null;
+    console.error('[auth] getCurrentUserState lookup failed:', err instanceof Error ? err.message : err);
+    return { status: 'error' };
   }
+}
+
+export async function getCurrentUser(): Promise<AuthUserContext | null> {
+  const state = await getCurrentUserState();
+  return state.status === 'authenticated' ? state.user : null;
 }
 
 export function hasPermission(user: AuthUserContext, perm: PermissionKey): boolean {
@@ -204,23 +226,22 @@ export function setSessionCookies(
   response: NextResponse,
   token: string,
   mode: WorkspaceMode,
-  rememberMe = false,
+  _rememberMe = true,
   req?: Request
 ) {
-  const maxAge = rememberMe ? 60 * 60 * 24 * 30 : 60 * 60 * 24;
   response.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
     secure: isSecureRequest(req),
     path: '/',
-    maxAge,
+    maxAge: PERSISTENT_SESSION_MAX_AGE,
   });
   response.cookies.set(WORKSPACE_COOKIE, mode, {
     httpOnly: false,
     sameSite: 'lax',
     secure: isSecureRequest(req),
     path: '/',
-    maxAge: 60 * 60 * 24 * 90,
+    maxAge: PERSISTENT_SESSION_MAX_AGE,
   });
 }
 

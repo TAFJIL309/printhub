@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { ensureProductionBootstrap } from '@/lib/db/pg-bootstrap';
 import { setupBusinessSchema } from '@/lib/validation';
-import { hashPassword, setSessionCookies, signSessionToken } from '@/lib/auth';
+import { hashPassword, PERSISTENT_SESSION_MS, setSessionCookies, signSessionToken } from '@/lib/auth';
 import { getErrorMessage } from '@/lib/http';
 
 export async function POST(req: Request) {
@@ -74,7 +74,7 @@ export async function POST(req: Request) {
       .run(crypto.randomUUID(), businessId);
 
     const sessionId = crypto.randomUUID();
-    const exp = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const exp = Date.now() + PERSISTENT_SESSION_MS;
     await db
       .prepare(
         `INSERT INTO user_sessions (id, user_id, device_name, ip_address, expires_at)

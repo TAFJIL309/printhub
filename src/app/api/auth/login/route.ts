@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import type { WorkspaceMode } from '@/lib/db';
 import { getAsyncDb, isPostgresMode } from '@/lib/db/adapter';
 import { loginSchema } from '@/lib/validation';
-import { setSessionCookies, signSessionToken, verifyPasswordLocal } from '@/lib/auth';
+import { PERSISTENT_SESSION_MS, setSessionCookies, signSessionToken, verifyPasswordLocal } from '@/lib/auth';
 import { logAudit } from '@/lib/db/transactions';
 import { getClientIp, getErrorMessage } from '@/lib/http';
 
@@ -81,8 +81,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'This account is deactivated. Contact the Owner.' }, { status: 403 });
     }
 
-    const rememberMe = Boolean(parsed.data.rememberMe);
-    const expiresMs = Date.now() + (rememberMe ? 30 : 1) * 24 * 60 * 60 * 1000;
+    const expiresMs = Date.now() + PERSISTENT_SESSION_MS;
     const sessionId = crypto.randomUUID();
 
     await db
@@ -133,7 +132,7 @@ export async function POST(req: Request) {
         defaultBranchId: parsed.data.branchId || user.default_branch_id,
       },
     });
-    setSessionCookies(res, token, mode, rememberMe, req);
+    setSessionCookies(res, token, mode, true, req);
     return res;
   } catch (err) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 500 });

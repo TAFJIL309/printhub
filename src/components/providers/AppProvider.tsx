@@ -116,6 +116,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refreshSession = useCallback(async (): Promise<boolean> => {
     try {
       const res = await fetch('/api/auth/me', { cache: 'no-store' });
+      // Keep current logged-in state intact on transient server errors (503/5xx)
       if (!res.ok) {
         return false;
       }
@@ -133,10 +134,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             : ''
         );
         return true;
-      } else {
+      } else if (!data.transientError) {
         setUser(null);
         return false;
       }
+      return false;
     } catch {
       return false;
     } finally {
@@ -152,10 +154,45 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     applyTheme(savedTheme);
     refreshSession();
 
-    // Register PWA Service Worker
+    // Auto-update PWA Service Worker whenever a new deployment goes live
+    let swInterval: number | undefined;
+    let refreshing = false;
+    const onControllerChange = () => {
+      if (refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    };
+    const checkSwUpdate = () => {
+      if (!('serviceWorker' in navigator)) return;
+      navigator.serviceWorker.getRegistration().then((reg) => {
+        reg?.update().catch(() => undefined);
+      }).catch(() => undefined);
+    };
+
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+      navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
+      navigator.serviceWorker.register('/sw.js').then((reg) => {
+        reg.update().catch(() => undefined);
+      }).catch(() => undefined);
+      swInterval = window.setInterval(checkSwUpdate, 15 * 60 * 1000);
     }
+
+    // Keep persistent session sliding-renewed & check for app updates on tab return
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshSession();
+        checkSwUpdate();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      if (swInterval) window.clearInterval(swInterval);
+      document.removeEventListener('visibilitychange', onVisible);
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+      }
+    };
   }, [applyTheme, refreshSession]);
 
   // Keep System Theme live-synced with OS light/dark changes

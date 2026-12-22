@@ -1,4 +1,4 @@
-const CACHE_NAME = 'printhub-erp-v5';
+const CACHE_NAME = 'printhub-erp-v6';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icons/icon.svg',
@@ -27,6 +27,7 @@ self.addEventListener('fetch', (event) => {
   if (
     request.method !== 'GET' ||
     url.includes('/api/') ||
+    url.includes('/auth/') ||
     url.includes('/login') ||
     url.includes('/setup') ||
     request.mode === 'navigate'

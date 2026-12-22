@@ -1,14 +1,17 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, shell, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, Menu, shell, ipcMain, dialog, session } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
 let mainWindow = null;
 let lastFailedUrl = '';
+let updateCheckInFlight = false;
+let promptedVersion = '';
 
 const DEFAULT_CONFIG_PATH = path.join(__dirname, 'config.json');
 const USER_CONFIG_PATH = () => path.join(app.getPath('userData'), 'config.json');
+const CURRENT_VERSION = app.getVersion();
 
 function normalizeServerUrl(raw) {
   const input = String(raw || '').trim().replace(/\/+$/, '');
@@ -48,7 +51,7 @@ function getConfiguredUrl() {
 function saveConfiguredUrl(url) {
   const safeUrl = normalizeServerUrl(url);
   if (!safeUrl) {
-    return { ok: false, error: 'Enter a valid HTTPS URL (e.g. https://your-shop.vercel.app) or http://localhost:3000.' };
+    return { ok: false, error: 'Enter a valid HTTPS URL (e.g. https://printhub-ashen.vercel.app) or http://localhost:3000.' };
   }
   const fp = USER_CONFIG_PATH();
   fs.mkdirSync(path.dirname(fp), { recursive: true });
@@ -62,6 +65,102 @@ function isSameOrigin(targetUrl, baseOrigin) {
     return new URL(targetUrl).origin === baseOrigin;
   } catch {
     return false;
+  }
+}
+
+/** Allow Google Sign-In OAuth redirects inside the desktop window so cookies stay inside Electron. */
+function isAllowedAuthUrl(targetUrl) {
+  try {
+    const parsed = new URL(targetUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const h = parsed.hostname.toLowerCase();
+    return (
+      h === 'accounts.google.com' ||
+      h === 'accounts.google.co.in' ||
+      h === 'oauth2.googleapis.com' ||
+      h.endsWith('.supabase.co')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isNewerVersion(remote, current) {
+  const r = String(remote || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
+  const c = String(current || '0.0.0').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((r[i] || 0) > (c[i] || 0)) return true;
+    if ((r[i] || 0) < (c[i] || 0)) return false;
+  }
+  return false;
+}
+
+async function flushCookiesSafe() {
+  try {
+    await session.defaultSession.cookies.flushStore();
+  } catch {
+    // ignore
+  }
+}
+
+async function checkForUpdates(manual = false) {
+  if (updateCheckInFlight) return;
+  const baseUrl = getConfiguredUrl();
+  if (!baseUrl) {
+    if (manual && mainWindow) {
+      dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'PRINT HUB Updates',
+        message: 'Pehle apna live Server URL set karein.',
+      });
+    }
+    return;
+  }
+  updateCheckInFlight = true;
+  try {
+    const res = await fetch(`${baseUrl}/api/desktop/version`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const latest = String(data.appVersion || CURRENT_VERSION);
+    if (isNewerVersion(latest, CURRENT_VERSION)) {
+      if (!manual && promptedVersion === latest) return;
+      promptedVersion = latest;
+      const downloadUrl = data.installerUrl || data.releaseUrl;
+      const choice = await dialog.showMessageBox(mainWindow || undefined, {
+        type: 'info',
+        buttons: ['Download Update', 'Later'],
+        defaultId: 0,
+        cancelId: 1,
+        title: 'PRINT HUB Update Available',
+        message: `Naya PRINT HUB Desktop v${latest} available hai (aapke paas v${CURRENT_VERSION}).`,
+        detail: data.notes || 'Latest improvements aur bug fixes ke liye update download karein.',
+      });
+      if (choice.response === 0 && downloadUrl && /^https:\/\//i.test(downloadUrl)) {
+        shell.openExternal(downloadUrl);
+      }
+    } else if (manual && mainWindow) {
+      // Also reload fresh web assets from server on manual update check
+      mainWindow.webContents.reloadIgnoringCache();
+      dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Up to Date',
+        message: `PRINT HUB ERP v${CURRENT_VERSION} bilkul latest version par hai!`,
+        detail: 'Saare latest web updates automatically load ho gaye hain.',
+      });
+    }
+  } catch {
+    if (manual && mainWindow) {
+      dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: 'Update Check Failed',
+        message: 'Update check nahi ho paya. Internet connection check karke dobara try karein.',
+      });
+    }
+  } finally {
+    updateCheckInFlight = false;
   }
 }
 
@@ -81,7 +180,8 @@ function buildMenu() {
       label: 'PRINT HUB',
       submenu: [
         { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => mainWindow?.webContents.reload() },
-        { label: 'Force Refresh', accelerator: 'CmdOrCtrl+Shift+R', click: () => mainWindow?.webContents.reloadIgnoringCache() },
+        { label: 'Force Refresh (Get Latest)', accelerator: 'CmdOrCtrl+Shift+R', click: () => mainWindow?.webContents.reloadIgnoringCache() },
+        { label: 'Check for Updates…', click: () => checkForUpdates(true) },
         { type: 'separator' },
         { label: 'Change Server URL…', accelerator: 'CmdOrCtrl+Shift+U', click: () => mainWindow?.loadFile(path.join(__dirname, 'setup.html')) },
         {
@@ -142,12 +242,20 @@ function createWindow() {
   mainWindow.once('ready-to-show', () => {
     mainWindow.maximize();
     mainWindow.show();
+    // Silent auto-update check shortly after launch
+    setTimeout(() => checkForUpdates(false), 5000);
+  });
+
+  // Persist login cookies immediately after every page load
+  mainWindow.webContents.on('did-finish-load', () => {
+    flushCookiesSafe();
   });
 
   // External links (WhatsApp wa.me, tel:, mailto:, other domains) open in OS browser/app
+  // Google OAuth popups stay inside app so session cookie persists in Electron
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     const appOrigin = getConfiguredUrl();
-    if (isSameOrigin(url, appOrigin)) {
+    if (isSameOrigin(url, appOrigin) || isAllowedAuthUrl(url)) {
       return { action: 'allow' };
     }
     if (/^(https?:|mailto:|tel:)/i.test(url)) {
@@ -159,7 +267,7 @@ function createWindow() {
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (url.startsWith('file://')) return;
     const appOrigin = getConfiguredUrl();
-    if (appOrigin && !isSameOrigin(url, appOrigin)) {
+    if (appOrigin && !isSameOrigin(url, appOrigin) && !isAllowedAuthUrl(url)) {
       event.preventDefault();
       if (/^(https?:|mailto:|tel:)/i.test(url)) {
         shell.openExternal(url);
@@ -169,7 +277,7 @@ function createWindow() {
 
   // Show clean offline retry screen if server/internet is unreachable
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL, isMainFrame) => {
-    if (!isMainFrame || errorCode === -3) return; // -3 is aborted navigation
+    if (!isMainFrame || errorCode === -3) return;
     if (validatedURL && !validatedURL.startsWith('file://')) {
       lastFailedUrl = validatedURL;
       mainWindow.loadFile(path.join(__dirname, 'offline.html'));
@@ -213,8 +321,14 @@ if (!gotLock) {
     mainWindow.focus();
   });
 
+  app.on('before-quit', () => {
+    flushCookiesSafe();
+  });
+
   app.whenReady().then(() => {
     createWindow();
+    // Periodically check for desktop updates every 30 minutes
+    setInterval(() => checkForUpdates(false), 30 * 60 * 1000);
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });

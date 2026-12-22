@@ -33,6 +33,32 @@ export function getBackendStatus() {
   };
 }
 
+let googleAuthCache: { checkedAt: number; enabled: boolean } | null = null;
+
+/** Checks if Google OAuth is enabled in Supabase Auth (cached 60s). */
+export async function checkGoogleAuthEnabled(): Promise<boolean> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const publicKey = getSupabasePublicKey();
+  if (!url || !publicKey) return false;
+  if (googleAuthCache && Date.now() - googleAuthCache.checkedAt < 60_000) {
+    return googleAuthCache.enabled;
+  }
+  try {
+    const res = await fetch(`${url.replace(/\/+$/, '')}/auth/v1/settings`, {
+      headers: { apikey: publicKey },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as { external?: { google?: boolean } };
+    const enabled = Boolean(data?.external?.google);
+    googleAuthCache = { checkedAt: Date.now(), enabled };
+    return enabled;
+  } catch {
+    return false;
+  }
+}
+
 export async function createSupabaseServerClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const publicKey = getSupabasePublicKey();

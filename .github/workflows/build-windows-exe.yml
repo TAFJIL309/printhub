@@ -99,7 +99,8 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_TAG: ${{ inputs.release_tag }}
         run: |
-          $tag = if ($env:EVENT_NAME -eq 'push' -and $env:REF_NAME -like 'v*') { $env:REF_NAME } elseif ($env:INPUT_TAG) { $env:INPUT_TAG } else { 'v1.0.0' }
+          $tag = if ($env:EVENT_NAME -eq 'push' -and $env:REF_NAME -like 'v*') { $env:REF_NAME } elseif ($env:INPUT_TAG) { $env:INPUT_TAG } else { 'v1.1.0' }
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $exes = @(Get-ChildItem -Path dist -Filter '*.exe' -File | Select-Object -ExpandProperty FullName)
           gh release view $tag -R $env:GITHUB_REPOSITORY 2>&1 | Out-Null
           $exists = ($LASTEXITCODE -eq 0)
@@ -109,10 +110,11 @@ jobs:
             $notes = @(
               "## PRINT HUB - Smart ERP Pro (Windows Desktop App $tag)",
               "",
-              '- **Installer:** `PRINT-HUB-ERP-Setup-1.0.0.exe` (Desktop + Start Menu shortcut + Uninstall)',
-              '- **Portable:** `PRINT-HUB-ERP-Portable-1.0.0.exe` (No install needed, direct double-click)',
-              '- **Safe Cloud Wrapper:** Zero database keys or secrets inside the .exe',
-              '- First launch asks for your live HTTPS URL (press `Ctrl+Shift+U` anytime to change URL).'
+              "- **Installer:** ``PRINT-HUB-ERP-Setup-$ver.exe`` (Desktop + Start Menu shortcut + Uninstall)",
+              "- **Portable:** ``PRINT-HUB-ERP-Portable-$ver.exe`` (No install needed, direct double-click)",
+              "- **Pre-configured URL:** ``https://printhub-ashen.vercel.app`` (press ``Ctrl+Shift+U`` anytime to change)",
+              "- **Includes:** Google Sign-In window support, permanent login session, and automatic update checks",
+              "- **Safe Cloud Wrapper:** Zero database keys or secrets inside the .exe"
             ) -join "`n"
             gh release create $tag -R $env:GITHUB_REPOSITORY @exes --title "PRINT HUB ERP $tag (Windows .exe)" --notes $notes
           }
