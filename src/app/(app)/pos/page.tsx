@@ -60,6 +60,8 @@ export default function PosBillingPage() {
 
   const [tab, setTab] = useState<'products' | 'services'>('products');
   const [search, setSearch] = useState('');
+  const [serviceCategory, setServiceCategory] = useState('All');
+  const [showCharges, setShowCharges] = useState(false);
   const [products, setProducts] = useState<Array<Record<string, unknown>>>([]);
   const [services, setServices] = useState<Array<Record<string, unknown>>>([]);
   const [customers, setCustomers] = useState<Array<Record<string, unknown>>>([]);
@@ -170,12 +172,19 @@ export default function PosBillingPage() {
     );
   }, [products, search]);
 
+  const serviceCategories = useMemo(() => {
+    const cats = Array.from(new Set(services.map((s) => String(s.category || 'Other')).filter(Boolean))).sort();
+    return ['All', ...cats];
+  }, [services]);
+
   const filteredServices = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return services.filter(
-      (s) => !q || String(s.name).toLowerCase().includes(q) || String(s.category).toLowerCase().includes(q)
-    );
-  }, [services, search]);
+    return services.filter((s) => {
+      const catOk = serviceCategory === 'All' || String(s.category || 'Other') === serviceCategory;
+      const qOk = !q || String(s.name).toLowerCase().includes(q) || String(s.category).toLowerCase().includes(q);
+      return catOk && qOk;
+    });
+  }, [services, search, serviceCategory]);
 
   const addProductToCart = (p: Record<string, unknown>) => {
     const id = String(p.id);
@@ -501,20 +510,22 @@ export default function PosBillingPage() {
   holdBillRef.current = handleHoldBill;
   completeSaleRef.current = handleCompleteSale;
 
-  const renderCartPanel = () => (
-    <div className="flex flex-col h-full">
+  const hasAnyExtra = overallDiscount > 0 || designCharge > 0 || deliveryCharge > 0 || installCharge > 0;
+
+  const renderCartPanel = (isMobile = false) => (
+    <div className={isMobile ? 'flex flex-col' : 'flex-1 min-h-0 flex flex-col overflow-hidden'}>
       {/* Customer selector */}
-      <div className="p-4 border-b border-surface-border space-y-2.5">
+      <div className="p-2 border-b border-surface-border space-y-1.5 shrink-0">
         <div className="flex items-center gap-2">
-          <Select value={selectedCustomerId} onChange={(e) => setSelectedCustomerId(e.target.value)} className="h-9 text-xs flex-1">
+          <Select value={selectedCustomerId} onChange={(e) => setSelectedCustomerId(e.target.value)} className="h-8 text-xs flex-1 py-0">
             {customers.map((c) => (
               <option key={String(c.id)} value={String(c.id)}>
                 {String(c.name)} {c.mobile ? `(${c.mobile})` : ''}
               </option>
             ))}
           </Select>
-          <Button size="icon" variant="outline" onClick={() => setAddCustOpen(true)} title="Add new customer">
-            <UserPlus className="h-4 w-4" />
+          <Button size="icon" variant="outline" className="h-8 w-8 shrink-0" onClick={() => setAddCustOpen(true)} title="Add new customer">
+            <UserPlus className="h-3.5 w-3.5" />
           </Button>
         </div>
         {selectedCustomer && Number(selectedCustomer.outstanding_paise) > 0 && (
@@ -525,12 +536,12 @@ export default function PosBillingPage() {
         )}
       </div>
 
-      {/* Cart Items */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-2 min-h-[180px] max-h-[340px]">
+      {/* Cart Items — scrollable middle area */}
+      <div className={isMobile ? 'overflow-y-auto p-2.5 space-y-2 max-h-[240px]' : 'flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5'}>
         {cart.length === 0 ? (
-          <div className="text-center py-10 text-xs text-ink-subtle">
-            <ShoppingCart className="h-8 w-8 mx-auto mb-2 opacity-40" />
-            Add retail products, print services, or launch the Flex Calculator.
+          <div className="text-center py-6 text-xs text-ink-subtle">
+            <ShoppingCart className="h-7 w-7 mx-auto mb-1.5 opacity-40" />
+            Add products, print services, or Flex Calc items.
           </div>
         ) : (
           cart.map((it) => {
@@ -601,40 +612,51 @@ export default function PosBillingPage() {
         )}
       </div>
 
-      {/* Pricing & Payment Summary */}
-      <div className="p-4 border-t border-surface-border space-y-3 bg-surface-low/60">
-        <div className="grid grid-cols-3 gap-1.5 text-[11px]">
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={isGst} onChange={(e) => setIsGst(e.target.checked)} className="accent-electric-blue" /> GST Bill
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={createPrintJob} onChange={(e) => setCreatePrintJob(e.target.checked)} className="accent-electric-blue" /> Print Job
-          </label>
-          <label className="flex items-center gap-1 cursor-pointer">
-            <input type="checkbox" checked={applyRoundOff} onChange={(e) => setApplyRoundOff(e.target.checked)} className="accent-electric-blue" /> Round-off
-          </label>
+      {/* Payment Options (scrolls internally only if extras + split + QR all open on small laptops) */}
+      <div className={isMobile ? 'px-3 pt-2 pb-1.5 border-t border-surface-border space-y-1.5 bg-surface-low/80 shrink-0' : 'px-3 pt-2 pb-1.5 border-t border-surface-border space-y-1.5 bg-surface-low/80 shrink-0 max-h-[45%] overflow-y-auto'}>
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-2.5">
+            <label className="flex items-center gap-1 cursor-pointer">
+              <input type="checkbox" checked={isGst} onChange={(e) => setIsGst(e.target.checked)} className="accent-electric-blue" /> GST
+            </label>
+            <label className="flex items-center gap-1 cursor-pointer">
+              <input type="checkbox" checked={createPrintJob} onChange={(e) => setCreatePrintJob(e.target.checked)} className="accent-electric-blue" /> Job
+            </label>
+            <label className="flex items-center gap-1 cursor-pointer">
+              <input type="checkbox" checked={applyRoundOff} onChange={(e) => setApplyRoundOff(e.target.checked)} className="accent-electric-blue" /> Round
+            </label>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowCharges((v) => !v)}
+            className="text-[10.5px] font-semibold text-electric-blue hover:underline whitespace-nowrap"
+          >
+            {showCharges || hasAnyExtra ? '− Hide Extras' : '+ Disc / Charges'}
+          </button>
         </div>
 
-        <div className="grid grid-cols-4 gap-1.5">
-          <div><Label className="text-[10px] mb-0.5">Disc ₹</Label><NumericInput className="h-8 text-xs px-2" min={0} value={overallDiscount} onValueChange={setOverallDiscount} /></div>
-          <div><Label className="text-[10px] mb-0.5">Design ₹</Label><NumericInput className="h-8 text-xs px-2" min={0} value={designCharge} onValueChange={setDesignCharge} /></div>
-          <div><Label className="text-[10px] mb-0.5">Deliv ₹</Label><NumericInput className="h-8 text-xs px-2" min={0} value={deliveryCharge} onValueChange={setDeliveryCharge} /></div>
-          <div><Label className="text-[10px] mb-0.5">Install ₹</Label><NumericInput className="h-8 text-xs px-2" min={0} value={installCharge} onValueChange={setInstallCharge} /></div>
-        </div>
+        {(showCharges || hasAnyExtra) && (
+          <div className="grid grid-cols-4 gap-1.5">
+            <div><Label className="text-[10px] mb-0.5">Disc ₹</Label><NumericInput className="h-7 text-xs px-2" min={0} value={overallDiscount} onValueChange={setOverallDiscount} /></div>
+            <div><Label className="text-[10px] mb-0.5">Design ₹</Label><NumericInput className="h-7 text-xs px-2" min={0} value={designCharge} onValueChange={setDesignCharge} /></div>
+            <div><Label className="text-[10px] mb-0.5">Deliv ₹</Label><NumericInput className="h-7 text-xs px-2" min={0} value={deliveryCharge} onValueChange={setDeliveryCharge} /></div>
+            <div><Label className="text-[10px] mb-0.5">Install ₹</Label><NumericInput className="h-7 text-xs px-2" min={0} value={installCharge} onValueChange={setInstallCharge} /></div>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2 items-end">
           <div>
-            <Label className="text-[10px] mb-1">Payment Method</Label>
-            <Select className="h-9 py-0 text-xs" value={paymentMode} onChange={(e) => handlePrimaryModeChange(e.target.value)}>
+            <Label className="text-[10px] mb-0.5">Payment Method</Label>
+            <Select className="h-8 py-0 text-xs" value={paymentMode} onChange={(e) => handlePrimaryModeChange(e.target.value)}>
               {PAYMENT_MODES.map((m) => (
                 <option key={m.value} value={m.value}>{m.label}</option>
               ))}
             </Select>
           </div>
           <div>
-            <Label className="text-[10px] mb-1">Paid Now (₹)</Label>
+            <Label className="text-[10px] mb-0.5">Paid Now (₹)</Label>
             <NumericInput
-              className="h-9 py-0 text-xs"
+              className="h-8 py-0 text-xs"
               min={0}
               max={totals.grand / 100}
               disabled={paymentMode === 'credit'}
@@ -654,14 +676,14 @@ export default function PosBillingPage() {
 
         {/* Auto-opens ONLY when Paid Now is less than Grand Total */}
         {totals.isPartialPayment && (
-          <div className="p-2.5 rounded-xl bg-electric-blue/5 dark:bg-cyan/5 border border-electric-blue/25 dark:border-cyan/25 space-y-2">
+          <div className="p-2 rounded-xl bg-electric-blue/5 dark:bg-cyan/5 border border-electric-blue/25 dark:border-cyan/25 space-y-1.5">
             <div className="grid grid-cols-2 gap-2 items-end">
               <div>
-                <Label className="text-[10px] mb-1 text-electric-blue dark:text-cyan font-semibold">
+                <Label className="text-[10px] mb-0.5 text-electric-blue dark:text-cyan font-semibold">
                   Remaining {formatINR(totals.remainingAfter1Paise, true)} Via
                 </Label>
                 <Select
-                  className="h-9 py-0 text-xs"
+                  className="h-8 py-0 text-xs"
                   value={totals.effectiveSecondMode}
                   onChange={(e) => {
                     setSecondMode(e.target.value);
@@ -674,16 +696,16 @@ export default function PosBillingPage() {
                 </Select>
               </div>
               <div>
-                <Label className="text-[10px] mb-1">
+                <Label className="text-[10px] mb-0.5">
                   {totals.effectiveSecondMode === 'credit' ? 'Balance Status' : '2nd Amount (₹)'}
                 </Label>
                 {totals.effectiveSecondMode === 'credit' ? (
-                  <div className="h-9 px-3 rounded-[12px] bg-danger/10 border border-danger/30 text-danger text-xs font-bold flex items-center tabular-nums">
-                    Khata Due: {formatINR(totals.remainingAfter1Paise, true)}
+                  <div className="h-8 px-2.5 rounded-[12px] bg-danger/10 border border-danger/30 text-danger text-[11px] font-bold flex items-center tabular-nums">
+                    Due: {formatINR(totals.remainingAfter1Paise, true)}
                   </div>
                 ) : (
                   <NumericInput
-                    className="h-9 py-0 text-xs"
+                    className="h-8 py-0 text-xs"
                     min={0}
                     max={totals.remainingAfter1Paise / 100}
                     placeholder={String(totals.remainingAfter1Paise / 100)}
@@ -713,31 +735,44 @@ export default function PosBillingPage() {
           </div>
         )}
 
-        <Input className="h-8 text-[11px]" placeholder="UPI/Txn Ref (optional)" value={txnRef} onChange={(e) => setTxnRef(e.target.value)} />
+        {(paymentMode !== 'cash' || totals.isPartialPayment || showCharges || Boolean(txnRef)) && (
+          <Input className="h-7 text-[11px]" placeholder="UPI/Txn Ref (optional)" value={txnRef} onChange={(e) => setTxnRef(e.target.value)} />
+        )}
 
         {/* Dynamic UPI QR Preview (Never auto-confirms!) */}
         {activeUpi && totals.upiQrAmountPaise > 0 && (
-          <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-surface-border">
-            <QrCodeImage value={upiUri} size={64} />
-            <div className="text-[10.5px] leading-snug">
+          <div className="flex items-center gap-2.5 p-2 rounded-xl bg-white dark:bg-slate-900 border border-surface-border">
+            <QrCodeImage value={upiUri} size={52} />
+            <div className="text-[10.5px] leading-snug min-w-0">
               <div className="font-bold text-ink flex items-center gap-1">
-                <QrCode className="h-3 w-3 text-electric-blue" /> Scan UPI: {formatINR(totals.upiQrAmountPaise, true)}
+                <QrCode className="h-3 w-3 text-electric-blue shrink-0" /> Scan UPI: {formatINR(totals.upiQrAmountPaise, true)}
               </div>
-              <div className="text-ink-muted font-mono text-[10px]">{String(activeUpi.upi_id)}</div>
-              <div className="text-ink-subtle mt-0.5">Verify received payment in your bank/UPI app before completing sale.</div>
+              <div className="text-ink-muted font-mono text-[10px] truncate">{String(activeUpi.upi_id)}</div>
+              <div className="text-ink-subtle mt-0.5">Verify received payment before completing sale.</div>
             </div>
           </div>
         )}
+      </div>
 
-        <div className="space-y-1 text-xs tabular-nums pt-1 border-t border-surface-border">
-          <div className="flex justify-between text-ink-muted"><span>Subtotal</span><span>{formatINR(totals.subP, true)}</span></div>
-          {totals.taxP > 0 && <div className="flex justify-between text-ink-muted"><span>GST (CGST + SGST)</span><span>{formatINR(totals.taxP, true)}</span></div>}
-          <div className="flex justify-between font-display font-extrabold text-xl text-ink pt-1">
+      {/* Pinned Checkout Footer — Grand Total & Complete Sale can NEVER scroll out of view */}
+      <div className="px-3 pb-2.5 pt-2 border-t border-surface-border bg-surface-low shrink-0 space-y-1.5">
+        <div className="space-y-0.5 text-xs tabular-nums">
+          <div className="flex justify-between text-[11px] text-ink-muted">
+            <span>Subtotal</span>
+            <span>{formatINR(totals.subP, true)}</span>
+          </div>
+          {totals.taxP > 0 && (
+            <div className="flex justify-between text-[11px] text-ink-muted">
+              <span>GST (CGST + SGST)</span>
+              <span>{formatINR(totals.taxP, true)}</span>
+            </div>
+          )}
+          <div className="flex justify-between items-baseline font-display font-extrabold text-lg text-ink">
             <span>Grand Total</span>
             <span className="text-electric-blue dark:text-cyan">{formatINR(totals.grand, true)}</span>
           </div>
           {totals.duePaise > 0 && (
-            <div className="flex justify-between text-xs font-bold text-danger">
+            <div className="flex justify-between text-[11px] font-bold text-danger">
               <span>Remaining Due (Khata)</span>
               <span>{formatINR(totals.duePaise, true)}</span>
             </div>
@@ -745,11 +780,11 @@ export default function PosBillingPage() {
         </div>
 
         <div className="flex gap-2">
-          <Button variant="outline" size="md" onClick={handleHoldBill} title="Hold current bill">
+          <Button variant="outline" size="md" className="h-10 px-3" onClick={handleHoldBill} title="Hold current bill">
             <PauseCircle className="h-4 w-4" />
           </Button>
-          <Button variant="emerald" size="lg" className="flex-1 text-base font-bold shadow-md" disabled={submitting} onClick={handleCompleteSale}>
-            <CheckCircle2 className="h-5 w-5" /> {submitting ? 'Completing...' : 'Complete Sale'}
+          <Button variant="emerald" size="lg" className="flex-1 h-10 text-sm sm:text-base font-bold shadow-md" disabled={submitting} onClick={handleCompleteSale}>
+            <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5" /> {submitting ? 'Completing...' : 'Complete Sale'}
           </Button>
         </div>
       </div>
@@ -757,129 +792,153 @@ export default function PosBillingPage() {
   );
 
   return (
-    <div className="space-y-4">
-      <PageHeader
-        title="POS Counter Billing"
-        subtitle="Combine printing services, flex jobs & retail products in one fast atomic invoice"
-        actions={
-          <>
-            <Button variant="ghost" size="sm" onClick={() => setShortcutsOpen(true)} title="View Keyboard Shortcuts (F1)">
-              ⌨️ Shortcuts <span className="text-[10px] bg-surface-high px-1.5 py-0.5 rounded font-mono border">F1</span>
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => setHeldOpen(true)} title="Hold Bill (F7)">
-              <PauseCircle className="h-4 w-4" /> Held ({heldBills.length}) <span className="hidden sm:inline text-[10px] opacity-70 font-mono">F7</span>
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => setFlexOpen(true)} title="Flex Calculator (F4)">
-              <Ruler className="h-4 w-4" /> Flex Calculator <span className="hidden sm:inline text-[10px] opacity-70 font-mono">F4</span>
-            </Button>
-          </>
-        }
-      />
+    <div className="flex flex-col gap-3 lg:h-[calc(100vh-7.5rem)] lg:min-h-[500px] lg:max-h-[860px]">
+      <div className="shrink-0">
+        <PageHeader
+          title="POS Counter Billing"
+          subtitle="Combine printing services, flex jobs & retail products in one fast atomic invoice"
+          actions={
+            <>
+              <Button variant="ghost" size="sm" onClick={() => setShortcutsOpen(true)} title="View Keyboard Shortcuts (F1)">
+                ⌨️ Shortcuts <span className="text-[10px] bg-surface-high px-1.5 py-0.5 rounded font-mono border">F1</span>
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setHeldOpen(true)} title="Hold Bill (F7)">
+                <PauseCircle className="h-4 w-4" /> Held ({heldBills.length}) <span className="hidden sm:inline text-[10px] opacity-70 font-mono">F7</span>
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => setFlexOpen(true)} title="Flex Calculator (F4)">
+                <Ruler className="h-4 w-4" /> Flex Calculator <span className="hidden sm:inline text-[10px] opacity-70 font-mono">F4</span>
+              </Button>
+            </>
+          }
+        />
+      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left Catalog */}
-        <div className="lg:col-span-7 xl:col-span-8 space-y-4">
-          <Card className="p-3 flex flex-col sm:flex-row gap-2.5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 lg:flex-1 lg:min-h-0">
+        {/* Left Catalog — independent scroll container with category chips */}
+        <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-2.5 lg:min-h-0 lg:h-full">
+          <Card className="p-2.5 flex flex-col sm:flex-row gap-2 shrink-0">
             <div className="relative flex-1">
-              <Search className="h-4 w-4 text-ink-subtle absolute left-3 top-3" />
+              <Search className="h-4 w-4 text-ink-subtle absolute left-3 top-2.5" />
               <input
                 ref={searchInputRef}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={handleBarcodeEnter}
-                placeholder="Search service, product, SKU or barcode + Enter... (F2)"
-                className="w-full h-10 pl-9 pr-9 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-electric-blue/30 focus:border-electric-blue transition-all"
+                placeholder="Search service, product, SKU or barcode... (F2)"
+                className="w-full h-9 pl-9 pr-9 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-electric-blue/30 focus:border-electric-blue transition-all"
               />
-              <ScanBarcode className="h-4 w-4 text-electric-blue absolute right-3 top-3" />
+              <ScanBarcode className="h-4 w-4 text-electric-blue absolute right-3 top-2.5" />
             </div>
             <div className="flex rounded-xl bg-surface-high p-1 shrink-0">
               <button
                 onClick={() => setTab('products')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${tab === 'products' ? 'bg-surface-card text-electric-blue shadow-sm' : 'text-ink-subtle'}`}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${tab === 'products' ? 'bg-surface-card text-electric-blue shadow-sm' : 'text-ink-subtle'}`}
               >
-                Retail Products ({products.length})
+                Retail ({products.length})
               </button>
               <button
                 onClick={() => setTab('services')}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${tab === 'services' ? 'bg-surface-card text-electric-blue shadow-sm' : 'text-ink-subtle'}`}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${tab === 'services' ? 'bg-surface-card text-electric-blue shadow-sm' : 'text-ink-subtle'}`}
               >
-                <Printer className="h-3.5 w-3.5 inline mr-1" /> Printing Services ({services.length})
+                <Printer className="h-3.5 w-3.5 inline mr-1" /> Services ({services.length})
               </button>
             </div>
           </Card>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
-            {tab === 'services'
-              ? filteredServices.map((s) => (
-                  <button
-                    key={String(s.id)}
-                    onClick={() => addServiceToCart(s)}
-                    className="text-left group bg-surface-card border border-surface-border dark:border-slate-700/70 rounded-card p-3 hover:border-electric-blue/60 hover:shadow-card-hover hover:-translate-y-0.5 active:scale-[0.98] transition-all flex flex-col justify-between"
-                  >
-                    <div>
-                      {s.image_url ? (
-                        <div className="h-24 rounded-xl overflow-hidden bg-surface-low mb-2.5">
-                          <img src={String(s.image_url)} alt={String(s.name)} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" />
-                        </div>
-                      ) : (
-                        <div className="h-14 rounded-xl bg-gradient-to-br from-cyan/15 via-blue-500/10 to-magenta/15 flex items-center justify-center mb-2.5">
-                          <Printer className="h-6 w-6 text-electric-blue" />
-                        </div>
-                      )}
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-cyan">{String(s.category)}</div>
-                      <div className="text-xs font-bold text-ink mt-0.5 line-clamp-2">{String(s.name)}</div>
-                    </div>
-                    <div className="flex items-center justify-between mt-2 pt-2 border-t border-surface-border">
-                      <span className="font-mono text-xs font-bold text-electric-blue">
-                        {formatINR(Number(s.selling_price_paise))}/{String(s.pricing_unit).replace('_', '.')}
-                      </span>
-                      {Boolean(s.is_area_based) && <Badge tone="cyan">Calc</Badge>}
-                    </div>
-                  </button>
-                ))
-              : filteredProducts.map((p) => {
-                  const st = Number(p.current_stock || 0);
-                  return (
+          {/* Quick Category Filter Chips for 44+ Printing Services */}
+          {tab === 'services' && serviceCategories.length > 2 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 shrink-0">
+              {serviceCategories.map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setServiceCategory(cat)}
+                  className={`px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-all ${
+                    serviceCategory === cat
+                      ? 'bg-electric-blue text-white border-electric-blue shadow-sm'
+                      : 'bg-surface-card text-ink-muted border-surface-border hover:border-electric-blue/40 hover:text-ink'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto lg:pr-1 pb-24 lg:pb-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
+              {tab === 'services'
+                ? filteredServices.map((s) => (
                     <button
-                      key={String(p.id)}
-                      onClick={() => addProductToCart(p)}
-                      className="text-left group bg-surface-card border border-surface-border dark:border-slate-700/70 rounded-card p-3 hover:border-electric-blue/60 hover:shadow-card-hover hover:-translate-y-0.5 active:scale-[0.98] transition-all flex flex-col justify-between"
+                      key={String(s.id)}
+                      onClick={() => addServiceToCart(s)}
+                      className="text-left group bg-surface-card border border-surface-border dark:border-slate-700/70 rounded-2xl p-2.5 hover:border-electric-blue/60 hover:shadow-card-hover hover:-translate-y-0.5 active:scale-[0.98] transition-all flex flex-col justify-between"
                     >
                       <div>
-                        {p.image_url ? (
-                          <div className="h-24 rounded-xl overflow-hidden bg-surface-low mb-2.5">
-                            <img src={String(p.image_url)} alt={String(p.name)} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" />
+                        {s.image_url ? (
+                          <div className="h-16 rounded-xl overflow-hidden bg-surface-low mb-2">
+                            <img src={String(s.image_url)} alt={String(s.name)} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" />
                           </div>
                         ) : (
-                          <div className="h-14 rounded-xl bg-surface-high flex items-center justify-center mb-2.5 text-ink-subtle font-mono text-[10px]">
-                            {String(p.sku)}
+                          <div className="h-10 rounded-xl bg-gradient-to-br from-cyan/15 via-blue-500/10 to-magenta/15 flex items-center justify-center mb-2">
+                            <Printer className="h-5 w-5 text-electric-blue" />
                           </div>
                         )}
-                        <div className="text-xs font-bold text-ink line-clamp-2">{String(p.name)}</div>
-                        <div className="text-[10px] font-mono text-ink-subtle mt-0.5">{String(p.sku)}</div>
+                        <div className="text-[9.5px] font-bold uppercase tracking-wider text-cyan truncate">{String(s.category)}</div>
+                        <div className="text-xs font-bold text-ink mt-0.5 line-clamp-2 leading-snug">{String(s.name)}</div>
                       </div>
-                      <div className="flex items-center justify-between mt-2 pt-2 border-t border-surface-border">
-                        <span className="font-mono text-xs font-bold text-emerald-green">{formatINR(Number(p.selling_price_paise))}</span>
-                        <Badge tone={st <= Number(p.min_stock) ? 'red' : 'slate'}>
-                          {st} {String(p.unit)}
-                        </Badge>
+                      <div className="flex items-center justify-between mt-1.5 pt-1.5 border-t border-surface-border">
+                        <span className="font-mono text-[11.5px] font-bold text-electric-blue">
+                          {formatINR(Number(s.selling_price_paise))}/{String(s.pricing_unit).replace('_', '.')}
+                        </span>
+                        {Boolean(s.is_area_based) && <Badge tone="cyan">Calc</Badge>}
                       </div>
                     </button>
-                  );
-                })}
+                  ))
+                : filteredProducts.map((p) => {
+                    const st = Number(p.current_stock || 0);
+                    return (
+                      <button
+                        key={String(p.id)}
+                        onClick={() => addProductToCart(p)}
+                        className="text-left group bg-surface-card border border-surface-border dark:border-slate-700/70 rounded-2xl p-2.5 hover:border-electric-blue/60 hover:shadow-card-hover hover:-translate-y-0.5 active:scale-[0.98] transition-all flex flex-col justify-between"
+                      >
+                        <div>
+                          {p.image_url ? (
+                            <div className="h-16 rounded-xl overflow-hidden bg-surface-low mb-2">
+                              <img src={String(p.image_url)} alt={String(p.name)} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" />
+                            </div>
+                          ) : (
+                            <div className="h-10 rounded-xl bg-surface-high flex items-center justify-center mb-2 text-ink-subtle font-mono text-[10px]">
+                              {String(p.sku)}
+                            </div>
+                          )}
+                          <div className="text-xs font-bold text-ink line-clamp-2 leading-snug">{String(p.name)}</div>
+                          <div className="text-[10px] font-mono text-ink-subtle mt-0.5">{String(p.sku)}</div>
+                        </div>
+                        <div className="flex items-center justify-between mt-1.5 pt-1.5 border-t border-surface-border">
+                          <span className="font-mono text-[11.5px] font-bold text-emerald-green">{formatINR(Number(p.selling_price_paise))}</span>
+                          <Badge tone={st <= Number(p.min_stock) ? 'red' : 'slate'}>
+                            {st} {String(p.unit)}
+                          </Badge>
+                        </div>
+                      </button>
+                    );
+                  })}
+            </div>
           </div>
         </div>
 
-        {/* Right Desktop Live Cart */}
-        <Card className="hidden lg:flex lg:col-span-5 xl:col-span-4 flex-col sticky top-20 overflow-hidden">
-          <div className="cmyk-bar" />
-          <div className="px-4 py-3 border-b border-surface-border flex items-center justify-between">
+        {/* Right Desktop Live Cart — viewport-locked so Complete Sale is ALWAYS visible */}
+        <Card className="hidden lg:flex lg:col-span-5 xl:col-span-4 flex-col h-full min-h-0 overflow-hidden">
+          <div className="cmyk-bar shrink-0" />
+          <div className="px-3.5 py-2 border-b border-surface-border flex items-center justify-between shrink-0">
             <span className="font-display font-bold text-sm text-ink flex items-center gap-2">
               <ShoppingCart className="h-4 w-4 text-electric-blue" /> Live Bill Cart ({cart.length})
             </span>
             <span className="text-[10px] font-mono text-ink-subtle">{idempKey.slice(-8)}</span>
           </div>
-          {renderCartPanel()}
+          {renderCartPanel(false)}
         </Card>
       </div>
 
@@ -896,7 +955,7 @@ export default function PosBillingPage() {
 
       {/* Modals */}
       <Modal open={mobileCartOpen} onClose={() => setMobileCartOpen(false)} title="Checkout Cart" maxWidth="max-w-lg">
-        {renderCartPanel()}
+        {renderCartPanel(true)}
       </Modal>
 
       <Modal open={flexOpen} onClose={() => setFlexOpen(false)} title="Automatic Flex & Banner Calculator" maxWidth="max-w-4xl">
