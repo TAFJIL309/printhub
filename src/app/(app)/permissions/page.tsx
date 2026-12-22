@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Mail, PauseCircle, PlayCircle, Plus, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { Mail, PauseCircle, Pencil, PlayCircle, Plus, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
 import { formatDateTimeIST } from '@/lib/format';
 import { Badge, Button, Card, Input, Label, Modal, PageHeader, Select } from '@/components/ui/primitives';
@@ -31,9 +31,12 @@ interface UserRow {
 }
 
 export default function PermissionsPage() {
-  const { user, toast } = useApp();
+  const { user, toast, refreshSession } = useApp();
   const [data, setData] = useState<{ roles?: RoleRow[]; permissions?: PermRow[]; users?: UserRow[] }>({});
   const [addOpen, setAddOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<UserRow | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editRoleSlug, setEditRoleSlug] = useState('owner');
   const [removeTarget, setRemoveTarget] = useState<UserRow | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -95,6 +98,44 @@ export default function PermissionsPage() {
       setNewRoleSlug('owner');
       setAddOpen(false);
       load();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openEditModal = (u: UserRow) => {
+    setEditTarget(u);
+    setEditName(u.name);
+    const firstRoleName = String(u.role_names || '').split(',')[0]?.trim().toLowerCase();
+    const matched = roles.find((r) => r.name.toLowerCase() === firstRoleName || r.slug === firstRoleName);
+    setEditRoleSlug(matched?.slug || (Boolean(u.is_owner) ? 'owner' : roles[0]?.slug || 'owner'));
+  };
+
+  const handleEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setSaving(true);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_authorized_user',
+          targetUserId: editTarget.id,
+          name: editName.trim(),
+          roleSlug: editRoleSlug,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        toast({ title: d.error || 'Could not update user', tone: 'error' });
+        return;
+      }
+      toast({ title: 'Name & Role Updated!', description: `${editName.trim()} (${editTarget.email})`, tone: 'success' });
+      const wasSelf = editTarget.id === user?.id;
+      setEditTarget(null);
+      load();
+      if (wasSelf) refreshSession();
     } finally {
       setSaving(false);
     }
@@ -214,33 +255,45 @@ export default function PermissionsPage() {
                   </span>
                 </div>
 
-                {user?.isOwner && !isSelf && (
-                  <div className="flex items-center gap-2 pt-2 border-t border-surface-border">
+                {user?.isOwner && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-surface-border">
                     <Button
                       variant="outline"
                       size="sm"
-                      className="flex-1"
-                      onClick={() => handleToggleActive(u)}
+                      className={isSelf ? 'flex-1' : ''}
+                      onClick={() => openEditModal(u)}
                     >
-                      {isActive ? (
-                        <>
-                          <PauseCircle className="h-3.5 w-3.5 text-amber-600" /> Pause
-                        </>
-                      ) : (
-                        <>
-                          <PlayCircle className="h-3.5 w-3.5 text-emerald-green" /> Activate
-                        </>
-                      )}
+                      <Pencil className="h-3.5 w-3.5 text-electric-blue" /> Edit
                     </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setRemoveTarget(u)}
-                      className="text-red-600 dark:text-red-400 hover:bg-red-500/10"
-                      aria-label={`Remove ${u.email}`}
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Remove
-                    </Button>
+                    {!isSelf && (
+                      <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="flex-1"
+                          onClick={() => handleToggleActive(u)}
+                        >
+                          {isActive ? (
+                            <>
+                              <PauseCircle className="h-3.5 w-3.5 text-amber-600" /> Pause
+                            </>
+                          ) : (
+                            <>
+                              <PlayCircle className="h-3.5 w-3.5 text-emerald-green" /> Activate
+                            </>
+                          )}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setRemoveTarget(u)}
+                          className="text-red-600 dark:text-red-400 hover:bg-red-500/10"
+                          aria-label={`Remove ${u.email}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Remove
+                        </Button>
+                      </>
+                    )}
                   </div>
                 )}
               </div>
@@ -350,6 +403,51 @@ export default function PermissionsPage() {
             </Button>
             <Button type="submit" disabled={saving}>
               {saving ? 'Adding...' : 'Add & Allow Login'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Edit User Modal */}
+      <Modal
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title="Edit Name & Role"
+      >
+        <form onSubmit={handleEditUser} className="space-y-4">
+          <div className="text-xs font-mono text-ink-subtle bg-surface-low border border-surface-border rounded-xl px-3 py-2">
+            {editTarget?.email}
+          </div>
+          <div>
+            <Label htmlFor="edit-auth-name">Display Name</Label>
+            <Input
+              id="edit-auth-name"
+              required
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              placeholder="Enter name"
+            />
+          </div>
+          <div>
+            <Label htmlFor="edit-auth-role">Role / Access Level</Label>
+            <Select
+              id="edit-auth-role"
+              value={editRoleSlug}
+              onChange={(e) => setEditRoleSlug(e.target.value)}
+            >
+              {roles.map((r) => (
+                <option key={r.id} value={r.slug}>
+                  {r.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? 'Saving...' : 'Save Changes'}
             </Button>
           </div>
         </form>

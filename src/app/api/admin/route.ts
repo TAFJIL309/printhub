@@ -199,6 +199,64 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, id: userId, email, name, role: role.name }, { status: 201 });
   }
 
+  if (body.action === 'update_authorized_user') {
+    if (!auth.user.isOwner) {
+      return NextResponse.json({ error: 'Only the Owner can edit authorized accounts.' }, { status: 403 });
+    }
+    const targetId = String(body.targetUserId || '');
+    const name = String(body.name || '').trim();
+    const roleSlug = body.roleSlug ? String(body.roleSlug).trim().toLowerCase() : '';
+    if (!targetId || !name) {
+      return NextResponse.json({ error: 'User ID and name are required.' }, { status: 400 });
+    }
+    const target = await db
+      .prepare('SELECT id, email, is_owner FROM users WHERE id = ? AND business_id = ? AND deleted_at IS NULL LIMIT 1')
+      .get<{ id: string; email: string; is_owner: number | boolean }>(targetId, auth.user.businessId);
+    if (!target) {
+      return NextResponse.json({ error: 'User not found.' }, { status: 404 });
+    }
+
+    if (roleSlug) {
+      const role = await db
+        .prepare('SELECT id, slug, name FROM roles WHERE business_id = ? AND lower(slug) = ? LIMIT 1')
+        .get<{ id: string; slug: string; name: string }>(auth.user.businessId, roleSlug);
+      if (!role) {
+        return NextResponse.json({ error: 'Selected role was not found.' }, { status: 400 });
+      }
+      const nextIsOwner = role.slug === 'owner';
+      if (Boolean(target.is_owner) && !nextIsOwner) {
+        const otherOwners = await db
+          .prepare('SELECT COUNT(*) AS cnt FROM users WHERE business_id = ? AND is_owner = 1 AND is_active = 1 AND deleted_at IS NULL AND id != ?')
+          .get<{ cnt: number }>(auth.user.businessId, targetId);
+        if (Number(otherOwners?.cnt || 0) === 0) {
+          return NextResponse.json({ error: 'Kam se kam ek Owner account rehna zaroori hai.' }, { status: 400 });
+        }
+      }
+      await db
+        .prepare("UPDATE users SET name = ?, is_owner = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?")
+        .run(name, nextIsOwner ? 1 : 0, targetId, auth.user.businessId);
+      await db.prepare('DELETE FROM user_roles WHERE user_id = ?').run(targetId);
+      await db
+        .prepare('INSERT OR IGNORE INTO user_roles (user_id, role_id, branch_id) VALUES (?, ?, ?)')
+        .run(targetId, role.id, auth.user.defaultBranchId);
+    } else {
+      await db
+        .prepare("UPDATE users SET name = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ?")
+        .run(name, targetId, auth.user.businessId);
+    }
+
+    await logAudit(db, {
+      businessId: auth.user.businessId,
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      action: 'UPDATE_AUTHORIZED_USER',
+      entityType: 'user',
+      entityId: targetId,
+      details: { email: target.email, name, roleSlug: roleSlug || undefined },
+    });
+    return NextResponse.json({ ok: true, id: targetId, name });
+  }
+
   if (body.action === 'toggle_user_active') {
     if (!auth.user.isOwner) {
       return NextResponse.json({ error: 'Only the Owner can change user access.' }, { status: 403 });
