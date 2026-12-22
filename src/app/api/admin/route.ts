@@ -420,5 +420,25 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  if (body.action === 'change_own_password') {
+    const newPassword = String(body.newPassword || '');
+    if (newPassword.length < 6) {
+      return NextResponse.json({ error: 'Password kam se kam 6 characters ka hona chahiye.' }, { status: 400 });
+    }
+    const pwHash = hashPassword(newPassword);
+    await db
+      .prepare("UPDATE users SET password_hash = ?, failed_login_attempts = 0, locked_until = NULL, updated_at = datetime('now') WHERE id = ? AND business_id = ?")
+      .run(pwHash, auth.user.userId, auth.user.businessId);
+    await logAudit(db, {
+      businessId: auth.user.businessId,
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      action: 'CHANGE_PASSWORD',
+      entityType: 'user',
+      entityId: auth.user.userId,
+    });
+    return NextResponse.json({ ok: true });
+  }
+
   return NextResponse.json({ error: 'Unknown admin action' }, { status: 400 });
 }
