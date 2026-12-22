@@ -137,6 +137,137 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true });
   }
 
+  if (body.action === 'add_authorized_user') {
+    if (!auth.user.isOwner) {
+      return NextResponse.json({ error: 'Only the Owner can add authorized login accounts.' }, { status: 403 });
+    }
+    const email = String(body.email || '').trim().toLowerCase();
+    const name = String(body.name || '').trim() || email.split('@')[0] || 'User';
+    const roleSlug = String(body.roleSlug || 'owner').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return NextResponse.json({ error: 'Enter a valid email address.' }, { status: 400 });
+    }
+
+    const role = await db
+      .prepare('SELECT id, slug, name FROM roles WHERE business_id = ? AND lower(slug) = ? LIMIT 1')
+      .get<{ id: string; slug: string; name: string }>(auth.user.businessId, roleSlug);
+    if (!role) {
+      return NextResponse.json({ error: 'Selected role was not found.' }, { status: 400 });
+    }
+    const isOwnerRole = role.slug === 'owner';
+    const existing = await db
+      .prepare('SELECT id, business_id, deleted_at FROM users WHERE lower(email) = ? LIMIT 1')
+      .get<{ id: string; business_id: string; deleted_at: string | null }>(email);
+
+    let userId: string;
+    if (existing) {
+      if (existing.business_id !== auth.user.businessId) {
+        return NextResponse.json({ error: 'This email is already assigned to another workspace.' }, { status: 409 });
+      }
+      userId = existing.id;
+      await db
+        .prepare(
+          `UPDATE users
+           SET name = ?, is_owner = ?, is_active = 1, deleted_at = NULL, updated_at = datetime('now')
+           WHERE id = ?`
+        )
+        .run(name, isOwnerRole ? 1 : 0, userId);
+      await db.prepare('DELETE FROM user_roles WHERE user_id = ?').run(userId);
+    } else {
+      userId = crypto.randomUUID();
+      await db
+        .prepare(
+          `INSERT INTO users (id, business_id, default_branch_id, name, email, is_owner, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, 1)`
+        )
+        .run(userId, auth.user.businessId, auth.user.defaultBranchId, name, email, isOwnerRole ? 1 : 0);
+    }
+
+    await db
+      .prepare('INSERT OR IGNORE INTO user_roles (user_id, role_id, branch_id) VALUES (?, ?, ?)')
+      .run(userId, role.id, auth.user.defaultBranchId);
+
+    await logAudit(db, {
+      businessId: auth.user.businessId,
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      action: 'ADD_AUTHORIZED_USER',
+      entityType: 'user',
+      entityId: userId,
+      details: { email, role: role.slug },
+    });
+    return NextResponse.json({ ok: true, id: userId, email, name, role: role.name }, { status: 201 });
+  }
+
+  if (body.action === 'toggle_user_active') {
+    if (!auth.user.isOwner) {
+      return NextResponse.json({ error: 'Only the Owner can change user access.' }, { status: 403 });
+    }
+    const targetId = String(body.targetUserId || '');
+    const active = Boolean(body.active);
+    if (!targetId) return NextResponse.json({ error: 'targetUserId required' }, { status: 400 });
+    if (targetId === auth.user.userId && !active) {
+      return NextResponse.json({ error: 'Aap apne hi active account ko pause nahi kar sakte.' }, { status: 400 });
+    }
+    await db
+      .prepare("UPDATE users SET is_active = ?, updated_at = datetime('now') WHERE id = ? AND business_id = ? AND deleted_at IS NULL")
+      .run(active ? 1 : 0, targetId, auth.user.businessId);
+    if (!active) {
+      await db.prepare("UPDATE user_sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL").run(targetId);
+    }
+    await logAudit(db, {
+      businessId: auth.user.businessId,
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      action: active ? 'ACTIVATE_USER' : 'PAUSE_USER',
+      entityType: 'user',
+      entityId: targetId,
+    });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (body.action === 'remove_authorized_user') {
+    if (!auth.user.isOwner) {
+      return NextResponse.json({ error: 'Only the Owner can remove authorized accounts.' }, { status: 403 });
+    }
+    const targetId = String(body.targetUserId || '');
+    if (!targetId) return NextResponse.json({ error: 'targetUserId required' }, { status: 400 });
+    if (targetId === auth.user.userId) {
+      return NextResponse.json({ error: 'Aap apne hi logged-in account ko remove nahi kar sakte.' }, { status: 400 });
+    }
+    const target = await db
+      .prepare('SELECT id, email, is_owner FROM users WHERE id = ? AND business_id = ? AND deleted_at IS NULL LIMIT 1')
+      .get<{ id: string; email: string; is_owner: number | boolean }>(targetId, auth.user.businessId);
+    if (!target) return NextResponse.json({ error: 'User not found.' }, { status: 404 });
+
+    if (Boolean(target.is_owner)) {
+      const otherOwners = await db
+        .prepare('SELECT COUNT(*) AS cnt FROM users WHERE business_id = ? AND is_owner = 1 AND is_active = 1 AND deleted_at IS NULL AND id != ?')
+        .get<{ cnt: number }>(auth.user.businessId, targetId);
+      if (Number(otherOwners?.cnt || 0) === 0) {
+        return NextResponse.json({ error: 'Kam se kam ek Owner account rehna zaroori hai.' }, { status: 400 });
+      }
+    }
+
+    await db
+      .prepare("UPDATE users SET is_active = 0, deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND business_id = ?")
+      .run(targetId, auth.user.businessId);
+    await db
+      .prepare("UPDATE user_sessions SET revoked_at = datetime('now') WHERE user_id = ? AND revoked_at IS NULL")
+      .run(targetId);
+
+    await logAudit(db, {
+      businessId: auth.user.businessId,
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      action: 'REMOVE_AUTHORIZED_USER',
+      entityType: 'user',
+      entityId: targetId,
+      details: { email: target.email },
+    });
+    return NextResponse.json({ ok: true });
+  }
+
   if (body.action === 'create_backup') {
     const authAdmin = await requirePermission('change_settings');
     if (authAdmin.error) return authAdmin.error;

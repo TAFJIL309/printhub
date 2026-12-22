@@ -1,46 +1,266 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { Mail, PauseCircle, PlayCircle, Plus, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
-import { Badge, Card, PageHeader } from '@/components/ui/primitives';
+import { formatDateTimeIST } from '@/lib/format';
+import { Badge, Button, Card, Input, Label, Modal, PageHeader, Select } from '@/components/ui/primitives';
+
+interface RoleRow {
+  id: string;
+  slug: string;
+  name: string;
+  permissions: string[];
+}
+
+interface PermRow {
+  key: string;
+  label: string;
+  category: string;
+}
+
+interface UserRow {
+  id: string;
+  name: string;
+  email: string;
+  mobile: string | null;
+  is_owner: number | boolean;
+  is_active: number | boolean;
+  last_login_at: string | null;
+  role_names: string | null;
+}
 
 export default function PermissionsPage() {
   const { user, toast } = useApp();
-  const [data, setData] = useState<Record<string, unknown>>({});
+  const [data, setData] = useState<{ roles?: RoleRow[]; permissions?: PermRow[]; users?: UserRow[] }>({});
+  const [addOpen, setAddOpen] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<UserRow | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  const load = () => fetch('/api/admin?section=permissions').then((r) => r.json()).then(setData);
-  useEffect(() => { load(); }, []);
+  const [newName, setNewName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newRoleSlug, setNewRoleSlug] = useState('owner');
 
-  const roles = (data.roles as Array<{ id: string; slug: string; name: string; permissions: string[] }>) || [];
-  const permissions = (data.permissions as Array<{ key: string; label: string; category: string }>) || [];
-  const users = (data.users as Array<Record<string, unknown>>) || [];
+  const load = () =>
+    fetch('/api/admin?section=permissions', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then(setData);
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const roles = data.roles || [];
+  const permissions = data.permissions || [];
+  const users = data.users || [];
 
   const toggle = async (roleId: string, permKey: string, enabled: boolean) => {
     const res = await fetch('/api/admin', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'toggle_permission', roleId, permKey, enabled }),
     });
     const d = await res.json();
     if (!res.ok) return toast({ title: d.error, tone: 'error' });
-    toast({ title: 'Server RBAC permission updated!', tone: 'success' });
+    toast({ title: 'Permission updated!', tone: 'success' });
     load();
+  };
+
+  const handleAddUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'add_authorized_user',
+          name: newName.trim(),
+          email: newEmail.trim().toLowerCase(),
+          roleSlug: newRoleSlug,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        toast({ title: d.error || 'Could not add email', tone: 'error' });
+        return;
+      }
+      toast({
+        title: 'Authorized Email Added!',
+        description: `${d.email} ab Google Sign-In se login kar sakta hai.`,
+        tone: 'success',
+      });
+      setNewName('');
+      setNewEmail('');
+      setNewRoleSlug('owner');
+      setAddOpen(false);
+      load();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleActive = async (target: UserRow) => {
+    const nextActive = !Boolean(target.is_active);
+    const res = await fetch('/api/admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'toggle_user_active', targetUserId: target.id, active: nextActive }),
+    });
+    const d = await res.json();
+    if (!res.ok) return toast({ title: d.error, tone: 'error' });
+    toast({
+      title: nextActive ? `${target.email} activated!` : `${target.email} paused!`,
+      tone: 'success',
+    });
+    load();
+  };
+
+  const handleRemoveUser = async () => {
+    if (!removeTarget) return;
+    setSaving(true);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'remove_authorized_user', targetUserId: removeTarget.id }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        toast({ title: d.error || 'Could not remove email', tone: 'error' });
+        return;
+      }
+      toast({
+        title: 'Access Removed',
+        description: `${removeTarget.email} ab login nahi kar sakega.`,
+        tone: 'success',
+      });
+      setRemoveTarget(null);
+      load();
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Role & Permission Management (RBAC)"
-        subtitle="Enforced strictly on every server API route and database security policies"
-        badge={<Badge tone="green"><ShieldCheck className="h-3 w-3" /> Server-Enforced</Badge>}
+        title="Authorized Google Accounts & Permissions"
+        subtitle="Yahan se khud decide karein kaun se Gmail accounts Google Sign-In se PRINT HUB khol sakte hain"
+        badge={
+          <Badge tone="green">
+            <ShieldCheck className="h-3 w-3" /> Server-Enforced
+          </Badge>
+        }
+        actions={
+          user?.isOwner ? (
+            <Button onClick={() => setAddOpen(true)}>
+              <UserPlus className="h-4 w-4" /> Add Authorized Email
+            </Button>
+          ) : undefined
+        }
       />
 
+      {/* Authorized Google Login Users */}
+      <Card className="p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display font-bold text-base text-ink">
+              Authorized Login Emails ({users.length})
+            </h3>
+            <p className="text-xs text-ink-subtle mt-0.5">
+              Sirf neeche list kiye hue active Google emails hi login kar sakte hain.
+            </p>
+          </div>
+          {user?.isOwner && (
+            <Button variant="outline" size="sm" onClick={() => setAddOpen(true)}>
+              <Plus className="h-3.5 w-3.5" /> Add Email
+            </Button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {users.map((u) => {
+            const isSelf = u.id === user?.id;
+            const isActive = Boolean(u.is_active);
+            const isOwner = Boolean(u.is_owner);
+            return (
+              <div
+                key={u.id}
+                className={`p-4 rounded-2xl border space-y-3 transition-colors ${
+                  isActive
+                    ? 'bg-surface-low border-surface-border'
+                    : 'bg-red-500/5 border-red-500/25 opacity-80'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-bold text-sm text-ink truncate">{u.name}</span>
+                      {isOwner && <Badge tone="green">Owner</Badge>}
+                      {isSelf && <Badge tone="blue">You</Badge>}
+                      {!isActive && <Badge tone="red">Paused</Badge>}
+                    </div>
+                    <div className="text-xs text-ink-subtle font-mono truncate mt-0.5 flex items-center gap-1">
+                      <Mail className="h-3 w-3 shrink-0" /> {u.email}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-ink-subtle">
+                  <Badge tone="blue">{u.role_names || (isOwner ? 'Owner' : 'Staff')}</Badge>
+                  <span>
+                    {u.last_login_at ? `Last: ${formatDateTimeIST(u.last_login_at)}` : 'Not signed in yet'}
+                  </span>
+                </div>
+
+                {user?.isOwner && !isSelf && (
+                  <div className="flex items-center gap-2 pt-2 border-t border-surface-border">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="flex-1"
+                      onClick={() => handleToggleActive(u)}
+                    >
+                      {isActive ? (
+                        <>
+                          <PauseCircle className="h-3.5 w-3.5 text-amber-600" /> Pause
+                        </>
+                      ) : (
+                        <>
+                          <PlayCircle className="h-3.5 w-3.5 text-emerald-green" /> Activate
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setRemoveTarget(u)}
+                      className="text-red-600 dark:text-red-400 hover:bg-red-500/10"
+                      aria-label={`Remove ${u.email}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> Remove
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* Role & Permission Matrix */}
       <Card className="p-5 overflow-x-auto">
+        <h3 className="font-display font-bold text-base text-ink mb-3">Role Permissions Matrix</h3>
         <table className="w-full text-xs">
           <thead className="border-b border-surface-border">
             <tr>
               <th className="py-2.5 px-3 text-left sticky left-0 bg-surface-card">Permission</th>
-              {roles.map((r) => <th key={r.id} className="py-2.5 px-2 text-center">{r.name}</th>)}
+              {roles.map((r) => (
+                <th key={r.id} className="py-2.5 px-2 text-center">
+                  {r.name}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody className="divide-y divide-surface-border">
@@ -70,18 +290,96 @@ export default function PermissionsPage() {
         </table>
       </Card>
 
-      <Card className="p-5">
-        <h3 className="font-display font-bold text-base mb-3">Registered Users</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          {users.map((u) => (
-            <div key={String(u.id)} className="p-3 rounded-xl bg-surface-low border border-surface-border text-xs">
-              <div className="font-bold text-ink">{String(u.name)} {Boolean(u.is_owner) && <Badge tone="green">Owner</Badge>}</div>
-              <div className="text-ink-subtle font-mono">{String(u.email)}</div>
-              <div className="mt-1"><Badge tone="blue">{String(u.role_names || 'Staff')}</Badge></div>
-            </div>
-          ))}
+      {/* Add Authorized Email Modal */}
+      <Modal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title="Add Authorized Google Email"
+      >
+        <form onSubmit={handleAddUser} className="space-y-4">
+          <div>
+            <Label htmlFor="auth-name">Name</Label>
+            <Input
+              id="auth-name"
+              required
+              placeholder="e.g. Tafjil / Rahul Staff"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label htmlFor="auth-email">Google Email Address</Label>
+            <Input
+              id="auth-email"
+              type="email"
+              required
+              placeholder="example@gmail.com"
+              value={newEmail}
+              onChange={(e) => setNewEmail(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label htmlFor="auth-role">Role / Access Level</Label>
+            <Select
+              id="auth-role"
+              value={newRoleSlug}
+              onChange={(e) => setNewRoleSlug(e.target.value)}
+            >
+              {roles.length > 0 ? (
+                roles.map((r) => (
+                  <option key={r.id} value={r.slug}>
+                    {r.name}
+                  </option>
+                ))
+              ) : (
+                <>
+                  <option value="owner">Owner</option>
+                  <option value="admin">Admin</option>
+                  <option value="manager">Manager</option>
+                  <option value="cashier">Cashier</option>
+                </>
+              )}
+            </Select>
+            <p className="text-[11px] text-ink-subtle mt-1">
+              Owner ko full access milta hai; staff ke liye Manager/Cashier/Designer select karein.
+            </p>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? 'Adding...' : 'Add & Allow Login'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Confirm Remove Modal */}
+      <Modal
+        open={Boolean(removeTarget)}
+        onClose={() => setRemoveTarget(null)}
+        title="Remove Authorized Email?"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-ink-subtle">
+            Kya aap <strong className="text-ink font-mono">{removeTarget?.email}</strong> ko remove karna chahte hain? Iska login turant logout aur block ho jayega (purane bills safe rahenge).
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setRemoveTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={saving}
+              onClick={handleRemoveUser}
+            >
+              {saving ? 'Removing...' : 'Yes, Remove Access'}
+            </Button>
+          </div>
         </div>
-      </Card>
+      </Modal>
     </div>
   );
 }
