@@ -14,7 +14,8 @@ export default function SplashPage() {
 
   useEffect(() => {
     if (!loadingAuth && user) {
-      const t = setTimeout(() => router.replace('/dashboard'), 900);
+      const online = typeof navigator === 'undefined' ? true : navigator.onLine;
+      const t = setTimeout(() => router.replace(online ? '/dashboard' : '/pos'), online ? 900 : 100);
       return () => clearTimeout(t);
     }
   }, [user, loadingAuth, router]);

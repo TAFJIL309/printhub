@@ -12,9 +12,11 @@ import {
   Lock,
   Mail,
   Moon,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Sun,
+  WifiOff,
 } from 'lucide-react';
 import { PrintHubLogo } from '@/components/brand/PrintHubLogo';
 import { useApp } from '@/components/providers/AppProvider';
@@ -61,6 +63,8 @@ function LoginContent() {
   const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
   const [error, setError] = useState('');
+  const [isOffline, setIsOffline] = useState(false);
+  const [cachedUserName, setCachedUserName] = useState<string | null>(null);
 
   // Optional backup password drawer (hidden by default so login screen stays 1-button Google)
   const [showBackup, setShowBackup] = useState(false);
@@ -70,8 +74,33 @@ function LoginContent() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    const syncNet = () => {
+      setIsOffline(!navigator.onLine);
+      try {
+        const raw = window.localStorage.getItem('ph_offline_session_cache_v1');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          setCachedUserName(parsed?.user?.name || null);
+        } else {
+          setCachedUserName(null);
+        }
+      } catch {
+        setCachedUserName(null);
+      }
+    };
+    syncNet();
+    window.addEventListener('online', syncNet);
+    window.addEventListener('offline', syncNet);
+    return () => {
+      window.removeEventListener('online', syncNet);
+      window.removeEventListener('offline', syncNet);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!loadingAuth && user) {
-      router.replace('/dashboard');
+      const online = typeof navigator === 'undefined' ? true : navigator.onLine;
+      router.replace(online ? '/dashboard' : '/pos');
     }
   }, [loadingAuth, user, router]);
 
@@ -94,7 +123,13 @@ function LoginContent() {
         setGoogleEnabled(Boolean(d.googleAuthEnabled));
       })
       .catch(() => {
-        if (active) setGoogleEnabled(false);
+        if (!active) return;
+        if (!navigator.onLine) {
+          setIsOffline(true);
+          setGoogleEnabled(null);
+        } else {
+          setGoogleEnabled(false);
+        }
       });
     return () => {
       active = false;
@@ -105,6 +140,11 @@ function LoginContent() {
 
   const handleGoogleLogin = async () => {
     setError('');
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOffline(true);
+      setError('Internet band hai. Google Sign-In ke liye internet ON karein.');
+      return;
+    }
     const supabase = createSupabaseBrowserClient();
     if (!supabase) {
       setError('Google Sign-In configuration missing on server.');
@@ -139,6 +179,11 @@ function LoginContent() {
   const handleBackupLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsOffline(true);
+      setError('Internet band hai. Password login server verification ke liye internet ON karein.');
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch('/api/auth/login', {
@@ -300,19 +345,61 @@ function LoginContent() {
             </div>
           )}
 
+          {isOffline && (
+            <div className="rounded-2xl bg-amber-500/10 border border-amber-500/35 p-4 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <WifiOff className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <div className="text-xs leading-relaxed text-amber-900 dark:text-amber-100">
+                  <div className="font-bold">Internet Band Hai (Offline Mode)</div>
+                  <p className="mt-0.5 opacity-90">
+                    {cachedUserName
+                      ? `Pichhla login (${cachedUserName}) is device par saved hai — seedha Offline POS Billing open kar sakte hain. Bills internet aate hi auto-sync honge.`
+                      : 'Pehli baar Google ya Password login ke liye internet ON hona zaroori hai. Ek baar login karne ke baad Logout na karein — tab offline bhi POS kaam karega.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {cachedUserName && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="emerald"
+                    onClick={() => router.replace('/pos')}
+                  >
+                    Continue Offline → POS Billing
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => window.location.reload()}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> Retry Connection
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* Primary Google Sign-In Button */}
           <div className="space-y-3">
             <button
               type="button"
               onClick={handleGoogleLogin}
-              disabled={googleLoading}
-              className="w-full h-12 rounded-2xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-center gap-3 shadow-sm hover:shadow-md transition-all disabled:opacity-60"
+              disabled={googleLoading || isOffline}
+              className="w-full h-12 rounded-2xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-center gap-3 shadow-sm hover:shadow-md transition-all disabled:opacity-55 disabled:cursor-not-allowed"
             >
               <GoogleIcon className="h-5 w-5 shrink-0" />
-              <span>{googleLoading ? 'Opening Google Sign-In...' : 'Continue with Google'}</span>
+              <span>
+                {isOffline
+                  ? 'Continue with Google (Internet Required)'
+                  : googleLoading
+                  ? 'Opening Google Sign-In...'
+                  : 'Continue with Google'}
+              </span>
             </button>
 
-            {googleEnabled === false && (
+            {!isOffline && googleEnabled === false && (
               <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
                 <strong>One-time setup pending:</strong> Google Sign-In activate karne ke liye Auth dashboard me Google provider enable karein. Tab tak neeche backup login open kar sakte hain.
               </div>
