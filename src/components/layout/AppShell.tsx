@@ -141,10 +141,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [isOnline, setIsOnline] = useState(true);
   const [queuedCount, setQueuedCount] = useState(0);
 
-  // Redirect to login if unauthenticated (never kick offline user with cached session out of POS)
+  // Redirect to login if unauthenticated (never kick offline user with cached/unlocked session out of POS)
   useEffect(() => {
     if (!loadingAuth && !user) {
-      if (typeof window !== 'undefined' && !navigator.onLine && window.localStorage.getItem('ph_offline_session_cache_v1')) {
+      if (
+        typeof window !== 'undefined' &&
+        !navigator.onLine &&
+        (window.localStorage.getItem('ph_offline_session_cache_v1') ||
+          window.localStorage.getItem('ph_offline_unlocked_v1'))
+      ) {
         return;
       }
       router.replace('/login');
@@ -302,14 +307,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const handleLogout = async () => {
     try {
       window.localStorage.removeItem('ph_offline_session_cache_v1');
+      window.localStorage.removeItem('ph_offline_unlocked_v1');
       if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
         navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_OFFLINE_CACHE' });
       }
     } catch {
       // ignore
     }
-    await fetch('/api/auth/logout', { method: 'POST' });
-    await refreshSession();
+    if (navigator.onLine) {
+      await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+      await refreshSession();
+    } else {
+      window.location.href = '/login';
+      return;
+    }
     router.push('/login');
   };
 

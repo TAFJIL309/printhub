@@ -49,11 +49,26 @@ export async function GET(req: Request) {
     const mpRow = await db
       .prepare("SELECT key FROM business_settings WHERE business_id = ? AND key = 'master_password_hash' LIMIT 1")
       .get<{ key: string }>(auth.user.businessId);
+    const offlineRow = await db
+      .prepare("SELECT value_json FROM business_settings WHERE business_id = ? AND key = 'offline_counter_login' LIMIT 1")
+      .get<{ value_json: unknown }>(auth.user.businessId);
+    const offlineParsed = offlineRow
+      ? parseJsonValue<Record<string, unknown> | null>(offlineRow.value_json, null)
+      : null;
+    const offlineLogin =
+      offlineParsed && offlineParsed.loginId && offlineParsed.hashHex
+        ? {
+            configured: true,
+            loginId: String(offlineParsed.displayId || offlineParsed.loginId),
+            updatedAt: String(offlineParsed.updatedAt || ''),
+          }
+        : { configured: false, loginId: '', updatedAt: '' };
     return NextResponse.json({
       roles: roles.map((r) => ({ ...r, permissions: rolePerms.filter((rp) => rp.role_id === r.id).map((rp) => rp.key) })),
       permissions,
       users,
       masterPasswordSet: Boolean(mpRow),
+      offlineLogin,
     });
   }
 
@@ -249,6 +264,92 @@ export async function POST(req: Request) {
       userId: auth.user.userId,
       userName: auth.user.name,
       action: 'REMOVE_MASTER_PASSWORD',
+      entityType: 'business_settings',
+    });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (body.action === 'set_offline_login') {
+    if (!auth.user.isOwner) {
+      return NextResponse.json({ error: 'Only the Owner can manage Offline Counter Login.' }, { status: 403 });
+    }
+    const rawDisplayId = String(body.displayId || body.loginId || '').trim();
+    const loginId = rawDisplayId.toLowerCase();
+    if (loginId.length < 3 || loginId.length > 40) {
+      return NextResponse.json({ error: 'Offline Login ID 3 se 40 characters ke beech honi chahiye.' }, { status: 400 });
+    }
+    if (!/^[a-z0-9._@-]+$/.test(loginId)) {
+      return NextResponse.json({ error: 'Login ID me sirf letters, numbers, dot (.), underscore (_), @ ya dash (-) use karein.' }, { status: 400 });
+    }
+
+    const incomingVerifier = body.verifier as Record<string, unknown> | undefined;
+    let nextRecord: Record<string, unknown>;
+
+    if (incomingVerifier && incomingVerifier.saltHex && incomingVerifier.hashHex) {
+      const saltHex = String(incomingVerifier.saltHex);
+      const hashHex = String(incomingVerifier.hashHex);
+      const iterations = Math.min(250000, Math.max(50000, Number(incomingVerifier.iterations) || 100000));
+      if (!/^[0-9a-f]{32}$/i.test(saltHex) || !/^[0-9a-f]{64}$/i.test(hashHex)) {
+        return NextResponse.json({ error: 'Invalid password verifier format.' }, { status: 400 });
+      }
+      nextRecord = {
+        loginId,
+        displayId: rawDisplayId,
+        saltHex: saltHex.toLowerCase(),
+        hashHex: hashHex.toLowerCase(),
+        iterations,
+        updatedAt: new Date().toISOString(),
+      };
+    } else {
+      // Allow updating Login ID only while keeping existing password verifier intact
+      const existingRow = await db
+        .prepare("SELECT value_json FROM business_settings WHERE business_id = ? AND key = 'offline_counter_login' LIMIT 1")
+        .get<{ value_json: unknown }>(auth.user.businessId);
+      const existing = existingRow
+        ? parseJsonValue<Record<string, unknown> | null>(existingRow.value_json, null)
+        : null;
+      if (!existing?.saltHex || !existing?.hashHex) {
+        return NextResponse.json({ error: 'Pehli baar Offline Password set karna zaroori hai.' }, { status: 400 });
+      }
+      nextRecord = {
+        loginId,
+        displayId: rawDisplayId,
+        saltHex: String(existing.saltHex),
+        hashHex: String(existing.hashHex),
+        iterations: Number(existing.iterations) || 100000,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    await db
+      .prepare(
+        `INSERT INTO business_settings (id, business_id, key, value_json, updated_at) VALUES (?, ?, 'offline_counter_login', ?, datetime('now'))
+         ON CONFLICT(business_id, key) DO UPDATE SET value_json = excluded.value_json, updated_at = datetime('now')`
+      )
+      .run(crypto.randomUUID(), auth.user.businessId, JSON.stringify(nextRecord));
+    await logAudit(db, {
+      businessId: auth.user.businessId,
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      action: 'SET_OFFLINE_LOGIN',
+      entityType: 'business_settings',
+      details: { loginId, passwordChanged: Boolean(incomingVerifier?.hashHex) },
+    });
+    return NextResponse.json({ ok: true, verifier: nextRecord });
+  }
+
+  if (body.action === 'remove_offline_login') {
+    if (!auth.user.isOwner) {
+      return NextResponse.json({ error: 'Only the Owner can disable Offline Counter Login.' }, { status: 403 });
+    }
+    await db
+      .prepare("DELETE FROM business_settings WHERE business_id = ? AND key = 'offline_counter_login'")
+      .run(auth.user.businessId);
+    await logAudit(db, {
+      businessId: auth.user.businessId,
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      action: 'REMOVE_OFFLINE_LOGIN',
       entityType: 'business_settings',
     });
     return NextResponse.json({ ok: true });

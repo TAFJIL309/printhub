@@ -1,10 +1,11 @@
-const CACHE_NAME = 'printhub-erp-v8';
+const CACHE_NAME = 'printhub-erp-v9';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icons/icon.svg',
   '/images/print-hub-hero-banner.jpg',
 ];
 const WARM_PAGES = [
+  '/login',
   '/pos',
   '/dashboard',
   '/flex-calculator',
@@ -47,9 +48,9 @@ function buildOfflineHtml() {
     <div class="bar"><span style="background:#06B6D4"></span><span style="background:#EC4899"></span><span style="background:#EAB308"></span><span style="background:#0F172A"></span></div>
     <div class="body">
       <h1>Internet Band Hai</h1>
-      <p>Ye page abhi offline cache me saved nahi hai. Ek baar internet on karke login aur POS open kar lein — uske baad offline billing queue mode kaam karega.</p>
+      <p>Ye page abhi offline cache me saved nahi hai. Ek baar internet on karke login aur POS open kar lein — uske baad Offline Login aur Billing kaam karenge.</p>
       <div class="btns">
-        <a class="primary" href="/pos">Open POS</a>
+        <a class="primary" href="/login">Offline Login</a>
         <button class="outline" onclick="location.reload()">Retry</button>
       </div>
     </div>
@@ -86,7 +87,8 @@ self.addEventListener('message', (event) => {
           urls.map(async (u) => {
             try {
               const res = await fetch(u, { credentials: 'same-origin', cache: 'no-cache' });
-              if (res && res.status === 200 && !res.redirected && !res.url.includes('/login')) {
+              const isLoginUrl = u === '/login';
+              if (res && res.status === 200 && !res.redirected && (isLoginUrl || !res.url.includes('/login'))) {
                 await cache.put(u, res);
               }
             } catch {
@@ -105,7 +107,8 @@ self.addEventListener('message', (event) => {
           keys
             .filter((req) => {
               const p = new URL(req.url).pathname;
-              return WARM_PAGES.includes(p) || OFFLINE_CACHE_APIS.some((api) => p.startsWith(api));
+              // Keep /login, /pos, /flex-calculator shells so Offline Login still opens POS after Logout!
+              return (WARM_PAGES.includes(p) && p !== '/login' && p !== '/pos' && p !== '/flex-calculator') || OFFLINE_CACHE_APIS.some((api) => p.startsWith(api));
             })
             .map((req) => cache.delete(req))
         );
@@ -117,11 +120,11 @@ self.addEventListener('message', (event) => {
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
-  const url = request.url;
-  if (!url.startsWith(self.location.origin)) return;
-  if (url.includes('/auth/') || url.includes('/login') || url.includes('/setup')) return;
+  const parsedUrl = new URL(request.url);
+  if (parsedUrl.origin !== self.location.origin) return;
 
-  const pathname = new URL(url).pathname;
+  const pathname = parsedUrl.pathname;
+  if (pathname.startsWith('/auth/') || pathname.startsWith('/setup')) return;
 
   // Immutable Next.js static bundles (JS/CSS/fonts/media) -> Cache-First for instant offline loads
   if (pathname.startsWith('/_next/static/') || pathname.startsWith('/icons/') || pathname.startsWith('/images/')) {
@@ -138,6 +141,30 @@ self.addEventListener('fetch', (event) => {
           })
           .catch(() => cached || new Response('', { status: 504 }));
       })
+    );
+    return;
+  }
+
+  // Always let /login navigate cleanly online, while serving clean cached /login shell offline
+  if (pathname === '/login') {
+    if (request.mode !== 'navigate') return;
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.status === 200 && !response.redirected) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put('/login', clone)).catch(() => undefined);
+          }
+          return response;
+        })
+        .catch(async () => {
+          const cachedLogin = await caches.match('/login');
+          if (cachedLogin) return cachedLogin;
+          return new Response(buildOfflineHtml(), {
+            status: 503,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          });
+        })
     );
     return;
   }
@@ -163,7 +190,7 @@ self.addEventListener('fetch', (event) => {
           if (byPath) return byPath;
         }
         if (request.mode === 'navigate') {
-          const fallback = (await caches.match('/pos')) || (await caches.match('/dashboard'));
+          const fallback = (await caches.match('/login')) || (await caches.match('/pos')) || (await caches.match('/dashboard'));
           if (fallback) return fallback;
           return new Response(buildOfflineHtml(), {
             status: 503,

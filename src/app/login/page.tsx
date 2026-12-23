@@ -21,6 +21,11 @@ import {
 import { PrintHubLogo } from '@/components/brand/PrintHubLogo';
 import { useApp } from '@/components/providers/AppProvider';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
+import {
+  readOfflineVerifierLocal,
+  verifyOfflineLogin,
+  type OfflineLoginVerifier,
+} from '@/lib/offline-auth';
 import { Button, Input, Label } from '@/components/ui/primitives';
 
 function GoogleIcon({ className }: { className?: string }) {
@@ -57,14 +62,23 @@ const ERROR_MESSAGES: Record<string, string> = {
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, loadingAuth, refreshSession, toast, theme, setTheme } = useApp();
+  const { user, loadingAuth, refreshSession, unlockOfflineSession, isOffline: ctxOffline, toast, theme, setTheme } = useApp();
 
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
   const [error, setError] = useState('');
-  const [isOffline, setIsOffline] = useState(false);
+  const [localOffline, setLocalOffline] = useState(false);
   const [cachedUserName, setCachedUserName] = useState<string | null>(null);
+  const [offlineVerifier, setOfflineVerifier] = useState<OfflineLoginVerifier | null>(null);
+
+  // Simple Offline Login ID & Password form state (auto-shown whenever internet is offline)
+  const [offlineId, setOfflineId] = useState('');
+  const [offlinePass, setOfflinePass] = useState('');
+  const [showOfflinePass, setShowOfflinePass] = useState(false);
+  const [offlineLoading, setOfflineLoading] = useState(false);
+  const [offlineFails, setOfflineFails] = useState(0);
+  const [offlineLockUntil, setOfflineLockUntil] = useState(0);
 
   // Optional backup password drawer (hidden by default so login screen stays 1-button Google)
   const [showBackup, setShowBackup] = useState(false);
@@ -73,9 +87,12 @@ function LoginContent() {
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  const isOffline = localOffline || ctxOffline;
+
   useEffect(() => {
     const syncNet = () => {
-      setIsOffline(!navigator.onLine);
+      setLocalOffline(!navigator.onLine);
+      setOfflineVerifier(readOfflineVerifierLocal());
       try {
         const raw = window.localStorage.getItem('ph_offline_session_cache_v1');
         if (raw) {
@@ -100,9 +117,9 @@ function LoginContent() {
   useEffect(() => {
     if (!loadingAuth && user) {
       const online = typeof navigator === 'undefined' ? true : navigator.onLine;
-      router.replace(online ? '/dashboard' : '/pos');
+      router.replace(online && !isOffline ? '/dashboard' : '/pos');
     }
-  }, [loadingAuth, user, router]);
+  }, [loadingAuth, user, router, isOffline]);
 
   useEffect(() => {
     const errKey = searchParams.get('error');
@@ -119,29 +136,69 @@ function LoginContent() {
       .then((r) => r.json())
       .then((d) => {
         if (!active) return;
+        setLocalOffline(false);
         setSetupRequired(Boolean(d.setupRequired));
         setGoogleEnabled(Boolean(d.googleAuthEnabled));
       })
       .catch(() => {
         if (!active) return;
-        if (!navigator.onLine) {
-          setIsOffline(true);
-          setGoogleEnabled(null);
-        } else {
-          setGoogleEnabled(false);
-        }
+        setLocalOffline(true);
+        setGoogleEnabled(null);
+        setOfflineVerifier(readOfflineVerifierLocal());
       });
     return () => {
       active = false;
     };
   }, []);
 
+  const handleOfflineLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!offlineVerifier) {
+      setError('Offline Login ID & Password abhi is device par set nahi hai. Internet ON karke Owner → Permissions me set karein.');
+      return;
+    }
+    const now = Date.now();
+    if (offlineLockUntil > now) {
+      const secs = Math.ceil((offlineLockUntil - now) / 1000);
+      setError(`Bahut zyada galat attempts. ${secs} second baad dubara try karein.`);
+      return;
+    }
+    setOfflineLoading(true);
+    try {
+      const ok = await verifyOfflineLogin(offlineId, offlinePass, offlineVerifier);
+      if (!ok) {
+        const nextFails = offlineFails + 1;
+        setOfflineFails(nextFails);
+        if (nextFails >= 5) {
+          setOfflineLockUntil(Date.now() + 15000);
+          setOfflineFails(0);
+          setError('5 baar galat ID/Password — 15 second wait karein.');
+        } else {
+          setError('Galat Offline Login ID ya Password.');
+        }
+        return;
+      }
+      setOfflineFails(0);
+      setOfflinePass('');
+      unlockOfflineSession(offlineVerifier.displayId || offlineId.trim());
+      toast({
+        title: `Offline Mode Unlocked (${offlineVerifier.displayId})`,
+        description: 'Bills queue me save honge aur internet aate hi auto-sync honge.',
+        tone: 'success',
+      });
+      router.replace('/pos');
+    } finally {
+      setOfflineLoading(false);
+    }
+  };
+
   const isDark = theme === 'dark';
 
   const handleGoogleLogin = async () => {
     setError('');
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setIsOffline(true);
+      setLocalOffline(true);
       setError('Internet band hai. Google Sign-In ke liye internet ON karein.');
       return;
     }
@@ -180,7 +237,7 @@ function LoginContent() {
     e.preventDefault();
     setError('');
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setIsOffline(true);
+      setLocalOffline(true);
       setError('Internet band hai. Password login server verification ke liye internet ON karein.');
       return;
     }
@@ -345,66 +402,122 @@ function LoginContent() {
             </div>
           )}
 
-          {isOffline && (
-            <div className="rounded-2xl bg-amber-500/10 border border-amber-500/35 p-4 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <WifiOff className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                <div className="text-xs leading-relaxed text-amber-900 dark:text-amber-100">
-                  <div className="font-bold">Internet Band Hai (Offline Mode)</div>
-                  <p className="mt-0.5 opacity-90">
-                    {cachedUserName
-                      ? `Pichhla login (${cachedUserName}) is device par saved hai — seedha Offline POS Billing open kar sakte hain. Bills internet aate hi auto-sync honge.`
-                      : 'Pehli baar Google ya Password login ke liye internet ON hona zaroori hai. Ek baar login karne ke baad Logout na karein — tab offline bhi POS kaam karega.'}
-                  </p>
+          {isOffline ? (
+            /* Automatic Offline Mode Login Panel — Simple Offline Login ID & Password */
+            <div className="rounded-2xl bg-surface-card border-2 border-cyan/40 p-5 shadow-card space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  <div className="h-9 w-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                    <WifiOff className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <div className="font-display font-bold text-sm text-ink">Offline Mode Detected</div>
+                    <p className="text-[11px] text-ink-subtle mt-0.5 leading-relaxed">
+                      {offlineVerifier
+                        ? 'Internet band hai — apni Offline Login ID aur Password daal kar turant POS Billing kholein.'
+                        : 'Internet band hai. Ek baar internet ON karke Owner → Permissions me Offline Login ID & Password set karein.'}
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {cachedUserName && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="emerald"
-                    onClick={() => router.replace('/pos')}
-                  >
-                    Continue Offline → POS Billing
-                  </Button>
-                )}
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
                   onClick={() => window.location.reload()}
+                  title="Check internet connection"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" /> Retry Connection
+                  <RefreshCw className="h-3.5 w-3.5" />
                 </Button>
               </div>
+
+              {cachedUserName && (
+                <Button
+                  type="button"
+                  size="md"
+                  variant="emerald"
+                  className="w-full font-bold"
+                  onClick={() => router.replace('/pos')}
+                >
+                  Continue Offline as {cachedUserName} → POS
+                </Button>
+              )}
+
+              {offlineVerifier ? (
+                <form onSubmit={handleOfflineLoginSubmit} className="space-y-3 pt-1">
+                  <div>
+                    <Label htmlFor="offline-id">Offline Login ID</Label>
+                    <div className="relative">
+                      <Mail className="h-4 w-4 text-ink-subtle absolute left-3.5 top-3" />
+                      <Input
+                        id="offline-id"
+                        type="text"
+                        autoComplete="username"
+                        required
+                        value={offlineId}
+                        onChange={(e) => setOfflineId(e.target.value)}
+                        className="pl-10 h-10 font-mono"
+                        placeholder="Enter Offline Login ID"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <Label htmlFor="offline-password">Offline Password</Label>
+                    <div className="relative">
+                      <Lock className="h-4 w-4 text-ink-subtle absolute left-3.5 top-3" />
+                      <Input
+                        id="offline-password"
+                        type={showOfflinePass ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        required
+                        value={offlinePass}
+                        onChange={(e) => setOfflinePass(e.target.value)}
+                        className="pl-10 pr-10 h-10"
+                        placeholder="Enter Offline Password"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowOfflinePass((s) => !s)}
+                        aria-label={showOfflinePass ? 'Hide password' : 'Show password'}
+                        className="absolute right-3 top-2.5 text-ink-subtle hover:text-ink"
+                      >
+                        {showOfflinePass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                  <Button type="submit" size="lg" className="w-full font-bold" disabled={offlineLoading}>
+                    {offlineLoading ? 'Checking...' : 'Offline Login → Open POS'} <ArrowRight className="h-4 w-4" />
+                  </Button>
+                </form>
+              ) : (
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
+                  Internet wapas aane par Google se login karke <strong>Permissions → Offline Counter Login</strong> me apna ID &amp; Password create kar lein.
+                </div>
+              )}
+
+              <div className="text-[10.5px] text-ink-subtle text-center pt-1 border-t border-surface-border">
+                Internet wapas aate hi Google Login aur live sync automatically chalu ho jayega.
+              </div>
+            </div>
+          ) : (
+            /* Online Primary Google Sign-In Button */
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={handleGoogleLogin}
+                disabled={googleLoading}
+                className="w-full h-12 rounded-2xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-center gap-3 shadow-sm hover:shadow-md transition-all disabled:opacity-55"
+              >
+                <GoogleIcon className="h-5 w-5 shrink-0" />
+                <span>{googleLoading ? 'Opening Google Sign-In...' : 'Continue with Google'}</span>
+              </button>
+
+              {googleEnabled === false && (
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
+                  <strong>One-time setup pending:</strong> Google Sign-In activate karne ke liye Auth dashboard me Google provider enable karein. Tab tak neeche backup login open kar sakte hain.
+                </div>
+              )}
             </div>
           )}
-
-          {/* Primary Google Sign-In Button */}
-          <div className="space-y-3">
-            <button
-              type="button"
-              onClick={handleGoogleLogin}
-              disabled={googleLoading || isOffline}
-              className="w-full h-12 rounded-2xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white font-semibold text-sm flex items-center justify-center gap-3 shadow-sm hover:shadow-md transition-all disabled:opacity-55 disabled:cursor-not-allowed"
-            >
-              <GoogleIcon className="h-5 w-5 shrink-0" />
-              <span>
-                {isOffline
-                  ? 'Continue with Google (Internet Required)'
-                  : googleLoading
-                  ? 'Opening Google Sign-In...'
-                  : 'Continue with Google'}
-              </span>
-            </button>
-
-            {!isOffline && googleEnabled === false && (
-              <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
-                <strong>One-time setup pending:</strong> Google Sign-In activate karne ke liye Auth dashboard me Google provider enable karein. Tab tak neeche backup login open kar sakte hain.
-              </div>
-            )}
-          </div>
 
           <div className="rounded-2xl bg-surface-low border border-surface-border p-3.5 text-[11px] text-ink-subtle leading-relaxed flex items-start gap-2.5">
             <ShieldCheck className="h-4 w-4 text-emerald-green shrink-0 mt-0.5" />
@@ -413,7 +526,8 @@ function LoginContent() {
             </div>
           </div>
 
-          {/* Discrete collapsed backup password drawer (never clutters main Google Sign-In screen) */}
+          {/* Discrete collapsed backup password drawer (only when online) */}
+          {!isOffline && (
           <div className="pt-1 border-t border-surface-border">
             <button
               type="button"
@@ -477,6 +591,7 @@ function LoginContent() {
               </form>
             )}
           </div>
+          )}
 
           <div className="lg:hidden text-center text-[11px] text-ink-subtle">
             Barhi – 825405, Jharkhand · Powered by OrinaTech

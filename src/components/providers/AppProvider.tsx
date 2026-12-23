@@ -2,6 +2,15 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { syncOfflineQueue } from '@/lib/offline-queue';
+import {
+  clearOfflineUnlockedFlag,
+  OFFLINE_SESSION_KEY,
+  readOfflineCounterMeta,
+  readOfflineUnlockedFlag,
+  saveOfflineCounterMeta,
+  saveOfflineUnlockedFlag,
+  saveOfflineVerifierLocal,
+} from '@/lib/offline-auth';
 import type { Language } from '@/lib/i18n';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
@@ -64,11 +73,11 @@ interface AppContextValue {
   theme: ThemeMode;
   setTheme: (t: ThemeMode) => void;
   refreshSession: () => Promise<boolean>;
+  unlockOfflineSession: (loginDisplayId: string) => void;
+  isOffline: boolean;
   toast: (t: Omit<ToastMessage, 'id'>) => void;
   hasPerm: (perm: string) => boolean;
 }
-
-const OFFLINE_SESSION_KEY = 'ph_offline_session_cache_v1';
 
 function saveOfflineSessionSnapshot(snapshot: {
   user: AuthUser;
@@ -110,6 +119,31 @@ function readOfflineSessionSnapshot(): {
   }
 }
 
+function syncOfflineVerifierFromServer() {
+  if (typeof window === 'undefined' || !navigator.onLine) return;
+  fetch('/api/auth/offline-verifier', { cache: 'no-store' })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      if (d && 'verifier' in d) {
+        saveOfflineVerifierLocal(d.verifier || null);
+      }
+    })
+    .catch(() => undefined);
+}
+
+function buildOfflineCounterUser(loginId: string, defaultBranchId: string | null): AuthUser {
+  return {
+    id: 'offline-counter',
+    name: `${loginId} (Offline)`,
+    email: `${loginId}@offline.local`,
+    mobile: null,
+    isOwner: false,
+    defaultBranchId,
+    roles: ['Offline Counter'],
+    permissions: ['create_sale', 'view_products', 'view_customers'],
+  };
+}
+
 function warmServiceWorkerOfflineCache() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !navigator.onLine) return;
   navigator.serviceWorker.ready
@@ -133,6 +167,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [language, setLanguageState] = useState<Language>('en');
   const [theme, setThemeState] = useState<ThemeMode>('light');
+  const [isOffline, setIsOffline] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const toast = useCallback((msg: Omit<ToastMessage, 'id'>) => {
@@ -166,12 +201,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== 'undefined') window.localStorage.setItem('ph_lang', lang);
   }, []);
 
+  const unlockOfflineSession = useCallback((loginDisplayId: string) => {
+    const meta = readOfflineCounterMeta();
+    saveOfflineUnlockedFlag(loginDisplayId);
+    const offlineUser = buildOfflineCounterUser(loginDisplayId, meta?.defaultBranchId || null);
+    setUser(offlineUser);
+    if (meta) {
+      setBusiness({
+        id: meta.businessId,
+        name: meta.businessName || 'PRINT HUB',
+        tagline: 'All Types of Printing Solutions',
+        mobile: '',
+        email: '',
+        address: '',
+        gstin: null,
+        gst_enabled: 0,
+        logo_url: null,
+        signature_url: null,
+        default_language: 'en',
+        workspace_mode: 'production',
+      });
+      setBranches(meta.branches || []);
+    }
+    setWorkspaceMode('production');
+    setLoadingAuth(false);
+  }, []);
+
   const refreshSession = useCallback(async (): Promise<boolean> => {
     try {
       const res = await fetch('/api/auth/me', { cache: 'no-store' });
       // Keep current logged-in state intact on transient server errors (503/5xx)
       if (!res.ok) {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setIsOffline(true);
           const cached = readOfflineSessionSnapshot();
           if (cached) {
             setUser(cached.user);
@@ -180,12 +242,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             setWorkspaceMode(cached.workspaceMode || 'production');
             return true;
           }
+          const unlocked = readOfflineUnlockedFlag();
+          if (unlocked) {
+            unlockOfflineSession(unlocked.loginId);
+            return true;
+          }
         }
         return false;
       }
+      setIsOffline(false);
       const data = await res.json();
       setBackendStatus(data.backend || {});
       if (data.authenticated) {
+        clearOfflineUnlockedFlag();
         setUser(data.user);
         setBusiness(data.business);
         setBranches(data.branches || []);
@@ -202,16 +271,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           branches: data.branches || [],
           workspaceMode: data.workspaceMode || 'production',
         });
+        if (data.business?.id) {
+          saveOfflineCounterMeta({
+            businessId: data.business.id,
+            businessName: data.business.name || 'PRINT HUB',
+            defaultBranchId: data.user?.defaultBranchId || data.branches?.[0]?.id || null,
+            branches: data.branches || [],
+          });
+        }
+        syncOfflineVerifierFromServer();
         warmServiceWorkerOfflineCache();
         return true;
       } else if (!data.transientError) {
+        const hadOfflineUnlock = Boolean(readOfflineUnlockedFlag());
+        clearOfflineUnlockedFlag();
         setUser(null);
         clearOfflineSessionSnapshot();
+        if (hadOfflineUnlock) {
+          toast({
+            title: 'Internet Connected!',
+            description: 'Live sync aur queued bills bhejne ke liye online Google/Password login karein.',
+            tone: 'info',
+          });
+        }
         return false;
       }
       return false;
     } catch {
-      // Offline / network unreachable: restore UI snapshot so cached POS & offline bill queue keep working
+      // Offline / server unreachable (catches Wi-Fi ON with no real internet too!)
+      setIsOffline(true);
       const cached = readOfflineSessionSnapshot();
       if (cached) {
         setUser(cached.user);
@@ -220,11 +308,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setWorkspaceMode(cached.workspaceMode || 'production');
         return true;
       }
+      const unlocked = readOfflineUnlockedFlag();
+      if (unlocked) {
+        unlockOfflineSession(unlocked.loginId);
+        return true;
+      }
       return false;
     } finally {
       setLoadingAuth(false);
     }
-  }, []);
+  }, [toast, unlockOfflineSession]);
 
   useEffect(() => {
     const savedTheme = (window.localStorage.getItem('ph_theme') as ThemeMode) || 'light';
@@ -283,11 +376,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       refreshSession();
       checkSwUpdate();
     };
+    const onOffline = () => {
+      setIsOffline(true);
+    };
     window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
 
     return () => {
       if (swInterval) window.clearInterval(swInterval);
       window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisible);
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
@@ -326,6 +424,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         theme,
         setTheme,
         refreshSession,
+        unlockOfflineSession,
+        isOffline,
         toast,
         hasPerm,
       }}
