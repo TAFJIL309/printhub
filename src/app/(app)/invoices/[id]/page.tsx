@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, Download, Image as ImageIcon, MessageCircle, Printer } from 'lucide-react';
@@ -8,7 +8,7 @@ import {
   InvoiceTemplate,
   type InvoiceTemplateFormat,
 } from '@/components/invoice/InvoiceTemplate';
-import { downloadInvoicePdf, downloadInvoicePhotoPng } from '@/lib/invoice-export';
+import { downloadElementAsPdf, downloadElementAsPng } from '@/lib/invoice-export';
 import { buildWhatsAppLink, formatINR } from '@/lib/format';
 import { useApp } from '@/components/providers/AppProvider';
 import { Button, Card, PageHeader } from '@/components/ui/primitives';
@@ -16,6 +16,7 @@ import { Button, Card, PageHeader } from '@/components/ui/primitives';
 export default function InvoiceDetailPage() {
   const params = useParams<{ id: string }>();
   const { toast } = useApp();
+  const sheetRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [format, setFormat] = useState<InvoiceTemplateFormat>('a4');
   const [exporting, setExporting] = useState(false);
@@ -44,21 +45,35 @@ export default function InvoiceDetailPage() {
     preferences?: Record<string, unknown>;
   };
 
+  const getCaptureElement = () =>
+    (sheetRef.current?.querySelector('.print-only-area') as HTMLElement | null) || sheetRef.current;
+
+  const getExportWidth = () =>
+    format === 'thermal_58' ? 228 : format === 'thermal_80' ? 308 : format === 'a5' ? 590 : 840;
+
   const handlePhoto = async () => {
+    const el = getCaptureElement();
+    if (!el) return;
     setExporting(true);
     try {
-      await downloadInvoicePhotoPng(exportPayload, 'Classic Corporate');
-      toast({ title: 'Bill Photo (PNG) Saved!', description: 'Ready to send directly on WhatsApp.', tone: 'success' });
+      await downloadElementAsPng(el, `PRINT_HUB_${String(sale.invoice_number)}`, getExportWidth());
+      toast({ title: 'Bill Photo (PNG) Saved!', description: 'Screen jaisa exact Ivory & CMYK photo saved.', tone: 'success' });
+    } catch {
+      toast({ title: 'Photo export failed', description: 'Please retry once.', tone: 'error' });
     } finally {
       setExporting(false);
     }
   };
 
   const handlePdf = async () => {
+    const el = getCaptureElement();
+    if (!el) return;
     setExporting(true);
     try {
-      await downloadInvoicePdf(exportPayload, 'Classic Corporate');
-      toast({ title: 'Bill PDF Downloaded!', description: 'Print-ready Ivory & CMYK A4 PDF.', tone: 'success' });
+      await downloadElementAsPdf(el, `PRINT_HUB_${String(sale.invoice_number)}`, format);
+      toast({ title: 'Bill PDF Downloaded!', description: 'Bilkul screen jaisa exact Ivory & CMYK PDF.', tone: 'success' });
+    } catch {
+      toast({ title: 'PDF export failed', description: 'Please retry once.', tone: 'error' });
     } finally {
       setExporting(false);
     }
@@ -117,7 +132,7 @@ export default function InvoiceDetailPage() {
       </div>
 
       {/* Scroll-safe preview container for mobile */}
-      <div className="overflow-x-auto pb-4">
+      <div ref={sheetRef} className="overflow-x-auto pb-4">
         <InvoiceTemplate data={exportPayload} format={format} design="classic" />
       </div>
     </div>

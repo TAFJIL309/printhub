@@ -408,18 +408,22 @@ export async function downloadInvoicePhotoPng(data: InvoiceExportData, designLab
 export async function downloadElementAsPdf(
   element: HTMLElement,
   filename: string,
-  format: 'a4' | 'a5' = 'a4'
+  format: 'a4' | 'a5' | 'thermal_80' | 'thermal_58' = 'a4'
 ) {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     await document.fonts.ready;
   }
   const html2canvas = (await import('html2canvas')).default;
-  const targetWidthPx = format === 'a5' ? 560 : 794; // ~96dpi A5 / A4 width
+  const isThermal = format === 'thermal_58' || format === 'thermal_80';
+  const targetWidthPx =
+    format === 'thermal_58' ? 228 : format === 'thermal_80' ? 308 : format === 'a5' ? 590 : 840;
+  const preservedBg = element.style.backgroundColor || '#FFFFFF';
+  const preservedBorder = element.style.border || 'none';
 
   const canvas = await html2canvas(element, {
     scale: 2.5,
     useCORS: true,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: preservedBg,
     logging: false,
     windowWidth: Math.max(targetWidthPx + 80, document.documentElement.clientWidth),
     onclone: (_doc, cloned) => {
@@ -429,13 +433,13 @@ export async function downloadElementAsPdf(
       cloned.style.margin = '0';
       cloned.style.borderRadius = '0';
       cloned.style.boxShadow = 'none';
-      cloned.style.border = 'none';
-      cloned.style.overflow = 'visible';
-      cloned.style.backgroundColor = '#FFFFFF';
-      // Compensate html2canvas baseline shift so badge & logo align dead-center
+      cloned.style.border = preservedBorder;
+      cloned.style.overflow = 'hidden';
+      cloned.style.backgroundColor = preservedBg;
+      // Compensate html2canvas baseline shift so badges & logo bar align dead-center
       cloned.querySelectorAll<HTMLElement>('[data-pdf-text-fix]').forEach((el) => {
         el.style.display = 'inline-block';
-        el.style.transform = 'translateY(-4px)';
+        el.style.transform = 'translateY(-3px)';
       });
       cloned.querySelectorAll<HTMLElement>('[data-pdf-logo-bar]').forEach((el) => {
         el.style.marginTop = '9px';
@@ -443,26 +447,46 @@ export async function downloadElementAsPdf(
     },
   });
 
+  const imgData = canvas.toDataURL('image/png');
+  if (isThermal) {
+    const pageW = format === 'thermal_58' ? 58 : 80;
+    const margin = 2;
+    const usableW = pageW - margin * 2;
+    const imgH = (canvas.height * usableW) / canvas.width;
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [pageW, Math.max(80, imgH + margin * 2)] });
+    pdf.addImage(imgData, 'PNG', margin, margin, usableW, imgH, undefined, 'FAST');
+    pdf.save(filename.endsWith('.pdf') ? filename : `${filename}.pdf`);
+    return;
+  }
+
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format });
   const pageW = pdf.internal.pageSize.getWidth();
   const pageH = pdf.internal.pageSize.getHeight();
-  const margin = 8;
+  const margin = 6;
   const usableW = pageW - margin * 2;
   const usableH = pageH - margin * 2;
 
-  const imgData = canvas.toDataURL('image/png');
   const imgH = (canvas.height * usableW) / canvas.width;
 
-  let heightLeft = imgH;
-  let positionY = margin;
-  pdf.addImage(imgData, 'PNG', margin, positionY, usableW, imgH, undefined, 'FAST');
-  heightLeft -= usableH;
-
-  while (heightLeft > 1) {
-    positionY = margin - (imgH - heightLeft);
-    pdf.addPage();
+  // Slightly scale down single-page near-fit invoices so footer never orphans onto page 2
+  if (imgH <= usableH * 1.12) {
+    const fitScale = imgH > usableH ? usableH / imgH : 1;
+    const renderW = usableW * fitScale;
+    const renderH = imgH * fitScale;
+    const offsetX = (pageW - renderW) / 2;
+    pdf.addImage(imgData, 'PNG', offsetX, margin, renderW, renderH, undefined, 'FAST');
+  } else {
+    let heightLeft = imgH;
+    let positionY = margin;
     pdf.addImage(imgData, 'PNG', margin, positionY, usableW, imgH, undefined, 'FAST');
     heightLeft -= usableH;
+
+    while (heightLeft > 1) {
+      positionY = margin - (imgH - heightLeft);
+      pdf.addPage();
+      pdf.addImage(imgData, 'PNG', margin, positionY, usableW, imgH, undefined, 'FAST');
+      heightLeft -= usableH;
+    }
   }
 
   pdf.save(filename.endsWith('.pdf') ? filename : `${filename}.pdf`);
@@ -474,16 +498,18 @@ export async function downloadElementAsPdf(
 export async function downloadElementAsPng(
   element: HTMLElement,
   filename: string,
-  widthPx = 794
+  widthPx = 840
 ) {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     await document.fonts.ready;
   }
   const html2canvas = (await import('html2canvas')).default;
+  const preservedBg = element.style.backgroundColor || '#FFFFFF';
+  const preservedBorder = element.style.border || 'none';
   const canvas = await html2canvas(element, {
     scale: 2.5,
     useCORS: true,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: preservedBg,
     logging: false,
     windowWidth: Math.max(widthPx + 80, document.documentElement.clientWidth),
     onclone: (_doc, cloned) => {
@@ -493,12 +519,12 @@ export async function downloadElementAsPng(
       cloned.style.margin = '0';
       cloned.style.borderRadius = '0';
       cloned.style.boxShadow = 'none';
-      cloned.style.border = 'none';
-      cloned.style.overflow = 'visible';
-      cloned.style.backgroundColor = '#FFFFFF';
+      cloned.style.border = preservedBorder;
+      cloned.style.overflow = 'hidden';
+      cloned.style.backgroundColor = preservedBg;
       cloned.querySelectorAll<HTMLElement>('[data-pdf-text-fix]').forEach((el) => {
         el.style.display = 'inline-block';
-        el.style.transform = 'translateY(-4px)';
+        el.style.transform = 'translateY(-3px)';
       });
       cloned.querySelectorAll<HTMLElement>('[data-pdf-logo-bar]').forEach((el) => {
         el.style.marginTop = '9px';

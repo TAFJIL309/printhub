@@ -202,7 +202,7 @@ export function InvoiceTemplate({
             <div className="px-4 py-3 text-left sm:text-right">
               <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold tracking-[0.14em] uppercase" style={{ color: '#0E7490' }}>
                 <CmykDots size={5} />
-                <span>{showGst ? 'GST Tax Invoice' : 'Classic Invoice'}</span>
+                <span data-pdf-text-fix="1">{showGst ? 'GST Tax Invoice' : 'Classic Invoice'}</span>
               </div>
               <div
                 className="font-mono font-extrabold text-[21px] leading-tight tracking-tight mt-1"
@@ -285,7 +285,7 @@ export function InvoiceTemplate({
                     : { backgroundColor: '#FFF1F2', color: '#BE123C', border: '1px solid #FDA4AF' }
                 }
               >
-                {isPaid ? `${statusStr} ✓` : statusStr}
+                <span data-pdf-text-fix="1">{isPaid ? `${statusStr} ✓` : statusStr}</span>
               </span>
             </div>
             <div className="mt-2 space-y-1 text-xs tabular-nums">
@@ -343,7 +343,7 @@ export function InvoiceTemplate({
                       className="inline-flex h-5 w-5 items-center justify-center rounded-md font-mono text-[10px] font-bold"
                       style={{ backgroundColor: '#F5EFE0', color: '#475569' }}
                     >
-                      {idx + 1}
+                      <span data-pdf-text-fix="1">{idx + 1}</span>
                     </span>
                   </td>
                   <td className="py-3 px-3 align-top">
