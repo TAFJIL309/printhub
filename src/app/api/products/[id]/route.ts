@@ -20,14 +20,14 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
     .get(id, auth.user.businessId);
   if (!product) return NextResponse.json({ error: 'Product not found' }, { status: 404 });
 
-  const [branchStock, movements, priceHistory] = await Promise.all([
-    db
-      .prepare(
-        `SELECT b.name AS branch_name, i.qty_on_hand, i.qty_damaged, i.avg_cost_paise
-         FROM inventory i JOIN branches b ON b.id = i.branch_id
-         WHERE i.item_type = 'product' AND i.item_id = ?`
-      )
-      .all(id),
+  const branchStock = await db
+    .prepare(
+      `SELECT i.branch_id, b.name AS branch_name, i.qty_on_hand, i.qty_damaged, i.avg_cost_paise
+       FROM inventory i JOIN branches b ON b.id = i.branch_id
+       WHERE i.item_type = 'product' AND i.item_id = ?`
+    )
+    .all(id);
+  const [movements, priceHistory] = await Promise.all([
     db
       .prepare(`SELECT * FROM stock_movements WHERE item_type = 'product' AND item_id = ? ORDER BY created_at DESC LIMIT 30`)
       .all(id),
@@ -51,22 +51,109 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     .get<Record<string, unknown>>(id, auth.user.businessId);
   if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
-  const sellPaise = body.sellingPriceRupees !== undefined ? toPaise(Number(body.sellingPriceRupees)) : Number(existing.selling_price_paise);
+  const sellPaise =
+    body.sellingPriceRupees !== undefined
+      ? toPaise(Number(body.sellingPriceRupees))
+      : Number(existing.selling_price_paise);
+  const costPaise =
+    body.costPriceRupees !== undefined
+      ? toPaise(Number(body.costPriceRupees))
+      : Number(existing.cost_price_paise);
+  const purchasePaise =
+    body.purchasePriceRupees !== undefined
+      ? toPaise(Number(body.purchasePriceRupees))
+      : costPaise;
+
+  const nextMinStock = body.minStock !== undefined ? Math.max(0, Number(body.minStock)) : Number(existing.min_stock ?? 5);
+  const nextMaxStock = body.maxStock !== undefined ? Math.max(0, Number(body.maxStock)) : Number(existing.max_stock ?? 500);
+
   await db
     .prepare(
-      `UPDATE products SET name = ?, selling_price_paise = ?, mrp_paise = ?, wholesale_price_paise = ?,
-       min_stock = ?, rack_number = ?, is_active = ?, updated_at = datetime('now') WHERE id = ?`
+      `UPDATE products SET
+        name = ?, sku = ?, barcode = ?, brand = ?, subcategory = ?, hsn_code = ?,
+        description = ?, unit = ?, gst_rate = ?,
+        purchase_price_paise = ?, cost_price_paise = ?,
+        selling_price_paise = ?, mrp_paise = ?, wholesale_price_paise = ?,
+        min_stock = ?, max_stock = ?, rack_number = ?, location = ?,
+        is_active = ?, updated_at = datetime('now')
+       WHERE id = ? AND business_id = ?`
     )
     .run(
-      String(body.name ?? existing.name),
+      String(body.name ?? existing.name).trim(),
+      String(body.sku ?? existing.sku).trim(),
+      body.barcode !== undefined ? (String(body.barcode || '').trim() || null) : existing.barcode,
+      String(body.brand ?? existing.brand ?? '').trim(),
+      String(body.subcategory ?? existing.subcategory ?? '').trim(),
+      String(body.hsnCode ?? existing.hsn_code ?? '').trim(),
+      String(body.description ?? existing.description ?? '').trim(),
+      String(body.unit ?? existing.unit ?? 'pcs').trim() || 'pcs',
+      body.gstRate !== undefined ? Math.max(0, Number(body.gstRate)) : Number(existing.gst_rate ?? 0),
+      purchasePaise,
+      costPaise,
       sellPaise,
       body.mrpRupees !== undefined ? toPaise(Number(body.mrpRupees)) : Number(existing.mrp_paise),
       body.wholesalePriceRupees !== undefined ? toPaise(Number(body.wholesalePriceRupees)) : Number(existing.wholesale_price_paise),
-      body.minStock !== undefined ? Number(body.minStock) : Number(existing.min_stock),
-      String(body.rackNumber ?? existing.rack_number ?? ''),
+      nextMinStock,
+      nextMaxStock,
+      String(body.rackNumber ?? existing.rack_number ?? '').trim(),
+      String(body.location ?? existing.location ?? '').trim(),
       body.isActive !== undefined ? (body.isActive ? 1 : 0) : (existing.is_active ? 1 : 0),
-      id
+      id,
+      auth.user.businessId
     );
+
+  // Optional direct stock adjustment right from the Product Edit form
+  let adjustedQty: number | null = null;
+  if (body.physicalQty !== undefined && body.physicalQty !== '' && body.physicalQty !== null) {
+    const targetQty = Number(body.physicalQty);
+    if (Number.isFinite(targetQty) && targetQty >= 0) {
+      const targetBranchId =
+        String(body.branchId || auth.user.defaultBranchId || '') ||
+        String(
+          (
+            await db
+              .prepare('SELECT id FROM branches WHERE business_id = ? AND is_active = 1 ORDER BY is_head_office DESC LIMIT 1')
+              .get<{ id: string }>(auth.user.businessId)
+          )?.id || ''
+        );
+      if (targetBranchId) {
+        const inv = await db
+          .prepare('SELECT id, qty_on_hand, avg_cost_paise FROM inventory WHERE branch_id = ? AND item_type = ? AND item_id = ?')
+          .get<{ id: string; qty_on_hand: number; avg_cost_paise: number }>(targetBranchId, 'product', id);
+        const sysQty = inv ? Number(inv.qty_on_hand) : 0;
+        if (targetQty !== sysQty) {
+          const delta = targetQty - sysQty;
+          if (inv) {
+            await db
+              .prepare("UPDATE inventory SET qty_on_hand = ?, avg_cost_paise = ?, updated_at = datetime('now') WHERE id = ?")
+              .run(targetQty, costPaise > 0 ? costPaise : Number(inv.avg_cost_paise || 0), inv.id);
+          } else {
+            await db
+              .prepare('INSERT INTO inventory (id, business_id, branch_id, item_type, item_id, qty_on_hand, avg_cost_paise) VALUES (?, ?, ?, ?, ?, ?, ?)')
+              .run(crypto.randomUUID(), auth.user.businessId, targetBranchId, 'product', id, targetQty, costPaise);
+          }
+          await db
+            .prepare(
+              `INSERT INTO stock_movements (id, business_id, branch_id, item_type, item_id, movement_type, qty_delta, unit_cost_paise, notes, created_by)
+               VALUES (?, ?, ?, 'product', ?, ?, ?, ?, ?, ?)`
+            )
+            .run(
+              crypto.randomUUID(),
+              auth.user.businessId,
+              targetBranchId,
+              id,
+              delta >= 0 ? 'adjustment_in' : 'adjustment_out',
+              delta,
+              costPaise,
+              String(body.stockReason || 'Updated from Product Edit'),
+              auth.user.userId
+            );
+          adjustedQty = targetQty;
+        }
+      }
+    }
+  }
+
   if (sellPaise !== Number(existing.selling_price_paise)) {
     await db
       .prepare("INSERT INTO product_prices (id, product_id, price_type, price_paise, changed_by) VALUES (?, ?, 'retail', ?, ?)")
@@ -79,8 +166,9 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
     action: 'UPDATE_PRODUCT',
     entityType: 'product',
     entityId: id,
+    details: { name: body.name ?? existing.name, sellPaise, adjustedQty },
   });
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, adjustedQty });
 }
 
 export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {

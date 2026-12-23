@@ -261,6 +261,12 @@ export default function PosBillingPage() {
 
   const addProductToCart = (p: Record<string, unknown>) => {
     const id = String(p.id);
+    const st = Number(p.current_stock || 0);
+    if (st <= 0) {
+      toast({ title: `Out of Stock: "${String(p.name)}"`, description: 'Stock 0 hai — bill add ho gaya, restock zaroor karein.', tone: 'warning' });
+    } else if (st < 5) {
+      toast({ title: `Low Stock Alert: "${String(p.name)}"`, description: `Sirf ${st} ${String(p.unit || 'pcs')} bache hain!`, tone: 'warning' });
+    }
     setCart((prev) => {
       const ex = prev.find((x) => x.itemType === 'product' && x.itemId === id);
       if (ex) {
@@ -1120,7 +1126,7 @@ export default function PosBillingPage() {
                         </div>
                         <div className="flex items-center justify-between mt-1.5 pt-1.5 border-t border-surface-border">
                           <span className="font-mono text-[11.5px] font-bold text-emerald-green">{formatINR(Number(p.selling_price_paise))}</span>
-                          <Badge tone={st <= Number(p.min_stock) ? 'red' : 'slate'}>
+                          <Badge tone={st <= 0 || st < 5 || st <= Number(p.min_stock) ? 'red' : 'slate'}>
                             {st} {String(p.unit)}
                           </Badge>
                         </div>

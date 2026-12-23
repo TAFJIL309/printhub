@@ -144,7 +144,7 @@ export async function GET(req: Request) {
           FROM products p LEFT JOIN inventory i ON i.item_id = p.id AND i.item_type = 'product' ${brInvSql}
           WHERE p.business_id = $5 AND p.deleted_at IS NULL
           GROUP BY p.id, p.name, p.unit, p.min_stock
-          HAVING COALESCE(SUM(i.qty_on_hand), 0) <= p.min_stock
+          HAVING COALESCE(SUM(i.qty_on_hand), 0) < 5 OR COALESCE(SUM(i.qty_on_hand), 0) <= p.min_stock
           ORDER BY COALESCE(SUM(i.qty_on_hand), 0) ASC LIMIT 8
         ) r), '[]'::json),
         'payment_dist', COALESCE((SELECT json_agg(row_to_json(r)) FROM (

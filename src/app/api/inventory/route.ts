@@ -14,7 +14,7 @@ export async function GET(req: Request) {
   const productStock = await db
     .prepare(
       `SELECT i.id, i.branch_id, b.name AS branch_name, p.id AS item_id, p.name, p.sku, p.unit,
-              p.min_stock, p.max_stock, i.qty_on_hand, i.qty_damaged, i.avg_cost_paise
+              p.min_stock, p.max_stock, p.selling_price_paise, i.qty_on_hand, i.qty_damaged, i.avg_cost_paise
        FROM inventory i
        JOIN products p ON p.id = i.item_id
        JOIN branches b ON b.id = i.branch_id

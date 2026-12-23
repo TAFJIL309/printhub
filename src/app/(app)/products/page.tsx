@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Camera, Download, Loader2, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
+import { AlertTriangle, Camera, Download, Loader2, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { formatINR } from '@/lib/format';
 import { downloadCsv, downloadExcel, downloadPdfTable } from '@/lib/export';
@@ -124,6 +124,10 @@ export default function ProductsPage() {
     String(p.sku), String(p.barcode || ''), String(p.name), String(p.brand || ''), Number(p.mrp_paise) / 100,
     Number(p.selling_price_paise) / 100, Number(p.wholesale_price_paise) / 100, Number(p.current_stock), String(p.unit), Number(p.gst_rate),
   ]);
+  const lowProducts = products.filter((p) => {
+    const st = Number(p.current_stock || 0);
+    return st < 5 || st <= Number(p.min_stock || 0);
+  });
 
   return (
     <div className="space-y-4">
@@ -153,6 +157,30 @@ export default function ProductsPage() {
         <Button variant="outline" onClick={load}>Search</Button>
       </Card>
 
+      {lowProducts.length > 0 && (
+        <Card className="p-4 border-amber-500/40 bg-amber-500/10 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-amber-900 dark:text-amber-100">
+              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              Low Stock Warning ({lowProducts.length}) — 5 se kam pcs bache hain!
+            </div>
+            <Link href="/inventory" className="text-xs font-semibold text-electric-blue hover:underline">Manage Inventory →</Link>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {lowProducts.map((p) => (
+              <Link
+                key={String(p.id)}
+                href={`/products/${p.id}`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-surface-card border border-amber-500/35 text-ink hover:border-electric-blue"
+              >
+                {String(p.name)} <span className="font-mono font-bold text-danger">({Number(p.current_stock || 0)} {String(p.unit)})</span>
+                <Pencil className="h-3 w-3 text-electric-blue" />
+              </Link>
+            ))}
+          </div>
+        </Card>
+      )}
+
       {/* Desktop Table */}
       <Card className="hidden md:block overflow-hidden">
         <div className="overflow-x-auto">
@@ -171,7 +199,7 @@ export default function ProductsPage() {
             <tbody className="divide-y divide-surface-border">
               {products.map((p) => {
                 const st = Number(p.current_stock || 0);
-                const low = st <= Number(p.min_stock || 5);
+                const low = st < 5 || st <= Number(p.min_stock || 0);
                 return (
                   <tr key={String(p.id)} className="hover:bg-surface-low/60">
                     <td className="py-3 px-4">
