@@ -596,6 +596,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
 
           <div className="flex items-center gap-1.5 sm:gap-2 ml-auto shrink-0">
+            {/* Clean Live Online / Offline Status Pill */}
+            <div
+              className={cn(
+                'hidden md:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] font-semibold border whitespace-nowrap shrink-0',
+                isOnline
+                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-amber-500/15 border-amber-500/35 text-amber-800 dark:text-amber-200'
+              )}
+              title={isOnline ? 'Connected — Auto-sync active' : 'Offline — Bills saved locally & auto-sync when internet returns'}
+            >
+              <span className={cn('h-1.5 w-1.5 rounded-full', isOnline ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse')} />
+              {isOnline ? 'Online' : 'Offline'}
+            </div>
+
             <div className="hidden 2xl:block text-[11px] font-mono text-ink-subtle px-1.5 whitespace-nowrap shrink-0">
               {istClock} IST
             </div>

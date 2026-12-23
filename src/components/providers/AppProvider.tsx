@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { syncOfflineQueue } from '@/lib/offline-queue';
+import { readOfflineQueue, syncOfflineQueue } from '@/lib/offline-queue';
 import {
   clearOfflineUnlockedFlag,
   OFFLINE_SESSION_KEY,
@@ -359,31 +359,48 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
     document.addEventListener('visibilitychange', onVisible);
 
-    // Auto-sync any queued offline bills the instant internet returns
-    const onOnline = async () => {
+    // Auto-sync queued offline bills the instant internet returns (plus silent 15s reconnect check)
+    let syncInFlight = false;
+    const runAutoSync = async (silentCheck = false) => {
+      if (syncInFlight || !navigator.onLine) return;
+      if (readOfflineQueue().length === 0) return;
+      syncInFlight = true;
       try {
         const res = await syncOfflineQueue();
         if (res.synced > 0) {
           toast({
             title: `${res.synced} Offline Bill(s) Synced!`,
-            description: res.failed > 0 ? `${res.failed} failed — check Offline Queue.` : 'All queued bills saved to database.',
+            description: res.failed > 0 ? `${res.failed} pending — retrying automatically.` : 'All queued bills saved to database.',
             tone: 'success',
           });
         }
       } catch {
-        // ignore
+        // ignore transient errors
+      } finally {
+        syncInFlight = false;
+        if (!silentCheck) refreshSession();
       }
-      refreshSession();
+    };
+
+    const onOnline = async () => {
+      setIsOffline(false);
+      await runAutoSync(false);
       checkSwUpdate();
     };
     const onOffline = () => {
       setIsOffline(true);
     };
+    const autoSyncInterval = window.setInterval(() => {
+      if (navigator.onLine && readOfflineQueue().length > 0) {
+        runAutoSync(true);
+      }
+    }, 15000);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
 
     return () => {
       if (swInterval) window.clearInterval(swInterval);
+      window.clearInterval(autoSyncInterval);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
       document.removeEventListener('visibilitychange', onVisible);

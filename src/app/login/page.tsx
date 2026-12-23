@@ -570,7 +570,7 @@ function LoginContent() {
               </div>
             </div>
           ) : (
-            /* Online Primary Google Sign-In Button + Direct Offline Login Option Underneath */
+            /* Clean Single Primary Google Sign-In Button */
             <div className="space-y-2.5">
               <button
                 type="button"
@@ -582,22 +582,9 @@ function LoginContent() {
                 <span>{googleLoading ? 'Opening Google Sign-In...' : 'Continue with Google'}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setError('');
-                  setOfflineVerifier(readOfflineVerifierLocal());
-                  setShowManualOffline(true);
-                }}
-                className="w-full h-10 rounded-xl bg-surface-low hover:bg-surface-high border border-surface-border text-ink font-semibold text-xs flex items-center justify-center gap-2 transition-colors"
-              >
-                <WifiOff className="h-3.5 w-3.5 text-cyan-700 dark:text-cyan" />
-                <span>Offline Login (ID &amp; Password)</span>
-              </button>
-
               {googleEnabled === false && (
                 <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
-                  <strong>One-time setup pending:</strong> Google Sign-In activate karne ke liye Auth dashboard me Google provider enable karein. Tab tak neeche backup login open kar sakte hain.
+                  <strong>One-time setup pending:</strong> Google Sign-In activate karne ke liye Auth dashboard me Google provider enable karein. Tab tak neeche password login use karein.
                 </div>
               )}
             </div>
