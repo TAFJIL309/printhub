@@ -2,15 +2,25 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Download, Eye, Plus, Search, Trash2 } from 'lucide-react';
+import { Download, Eye, Plus, RefreshCw, Search, Trash2, WifiOff } from 'lucide-react';
 import { formatDateTimeIST, formatINR } from '@/lib/format';
 import { downloadCsv, downloadExcel, downloadPdfTable } from '@/lib/export';
+import {
+  readOfflineQueue,
+  syncOfflineQueue,
+  type OfflineQueuedBill,
+  type OfflineReceiptData,
+} from '@/lib/offline-queue';
+import { OfflineReceiptOverlay } from '@/components/invoice/OfflineReceiptOverlay';
 import { useApp } from '@/components/providers/AppProvider';
 import { Badge, Button, Card, Input, Label, Modal, PageHeader, Textarea } from '@/components/ui/primitives';
 
 export default function InvoicesPage() {
   const { toast, hasPerm } = useApp();
   const [invoices, setInvoices] = useState<Array<Record<string, unknown>>>([]);
+  const [offlineBills, setOfflineBills] = useState<OfflineQueuedBill[]>([]);
+  const [offlineReceipt, setOfflineReceipt] = useState<OfflineReceiptData | null>(null);
+  const [syncing, setSyncing] = useState(false);
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [cancelTarget, setCancelTarget] = useState<{ saleId: string; invNo: string } | null>(null);
@@ -18,12 +28,62 @@ export default function InvoicesPage() {
   const [cancelling, setCancelling] = useState(false);
 
   const load = async () => {
-    const qs = new URLSearchParams();
-    if (q) qs.set('q', q);
-    if (status) qs.set('status', status);
-    const res = await fetch(`/api/invoices?${qs.toString()}`);
-    const d = await res.json();
-    setInvoices(d.invoices || []);
+    setOfflineBills(readOfflineQueue());
+    const CACHE_KEY = 'ph_offline_invoices_cache_v1';
+    if (!navigator.onLine) {
+      try {
+        const raw = window.localStorage.getItem(CACHE_KEY);
+        if (raw) setInvoices(JSON.parse(raw));
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    try {
+      const qs = new URLSearchParams();
+      if (q) qs.set('q', q);
+      if (status) qs.set('status', status);
+      const res = await fetch(`/api/invoices?${qs.toString()}`);
+      if (res.ok) {
+        const d = await res.json();
+        const list = d.invoices || [];
+        setInvoices(list);
+        if (!q && !status) {
+          try {
+            window.localStorage.setItem(CACHE_KEY, JSON.stringify(list.slice(0, 100)));
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch {
+      try {
+        const raw = window.localStorage.getItem(CACHE_KEY);
+        if (raw) setInvoices(JSON.parse(raw));
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleSyncOfflineBills = async () => {
+    if (!navigator.onLine) {
+      toast({ title: 'Abhi internet band hai', description: 'Internet ON hote hi bills auto-sync honge.', tone: 'warning' });
+      return;
+    }
+    setSyncing(true);
+    try {
+      const res = await syncOfflineQueue();
+      setOfflineBills(readOfflineQueue());
+      toast({
+        title: res.synced > 0 ? `${res.synced} Bill(s) Synced!` : 'Sync Check Complete',
+        description: res.failed > 0 ? `${res.failed} pending — retry after signing in.` : 'All offline bills saved to database.',
+        tone: res.failed > 0 ? 'warning' : 'success',
+      });
+      await load();
+    } finally {
+      setSyncing(false);
+    }
   };
 
   useEffect(() => { load(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -73,7 +133,11 @@ export default function InvoicesPage() {
   const headers = ['Invoice #', 'Date', 'Customer', 'Total (₹)', 'Paid (₹)', 'Due (₹)', 'Payment', 'Status'];
 
   return (
-    <div className="space-y-4">
+    <>
+    {offlineReceipt && (
+      <OfflineReceiptOverlay receipt={offlineReceipt} onClose={() => setOfflineReceipt(null)} />
+    )}
+    <div className={`space-y-4 ${offlineReceipt ? 'no-print hidden' : ''}`}>
       <PageHeader
         title="Invoice History"
         subtitle="Search, view, print (A4/A5/58mm/80mm), share on WhatsApp, or cancel invoices with audit reversal"
@@ -92,6 +156,43 @@ export default function InvoicesPage() {
           </>
         }
       />
+
+      {offlineBills.length > 0 && (
+        <Card className="p-4 border-amber-500/40 bg-amber-500/10 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-amber-900 dark:text-amber-100">
+              <WifiOff className="h-4 w-4" />
+              Pending Offline Bills ({offlineBills.length}) — Net aate hi Auto-Sync honge
+            </div>
+            <Button size="sm" variant="emerald" disabled={syncing} onClick={handleSyncOfflineBills}>
+              <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} /> {syncing ? 'Syncing...' : 'Sync Now'}
+            </Button>
+          </div>
+          <div className="space-y-2">
+            {offlineBills.map((ob) => (
+              <div key={ob.idempotencyKey} className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-surface-card border border-surface-border">
+                <div className="min-w-0">
+                  <div className="font-mono font-bold text-sm text-electric-blue">
+                    {ob.offlineNumber || 'OFFLINE'} · <span className="font-sans text-ink">{ob.customerName}</span>
+                  </div>
+                  <div className="text-[11px] text-ink-subtle">
+                    {formatDateTimeIST(ob.queuedAt)} {ob.lastError ? `· ${ob.lastError}` : ''}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-bold text-sm text-ink">₹{ob.totalRupees.toLocaleString('en-IN')}</span>
+                  <Badge tone="yellow">Pending Sync</Badge>
+                  {ob.receiptData && (
+                    <Button size="sm" variant="outline" onClick={() => setOfflineReceipt(ob.receiptData || null)}>
+                      <Eye className="h-3.5 w-3.5" /> View / Print
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       <Card className="p-4 flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
@@ -222,5 +323,6 @@ export default function InvoicesPage() {
         </form>
       </Modal>
     </div>
+    </>
   );
 }

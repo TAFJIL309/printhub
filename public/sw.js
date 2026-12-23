@@ -1,4 +1,4 @@
-const CACHE_NAME = 'printhub-erp-v11';
+const CACHE_NAME = 'printhub-erp-v12';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icons/icon.svg',
@@ -8,6 +8,7 @@ const WARM_PAGES = [
   '/login',
   '/pos',
   '/dashboard',
+  '/invoices',
   '/flex-calculator',
   '/quotations',
   '/customers',
