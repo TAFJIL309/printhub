@@ -29,6 +29,13 @@ export async function downloadInvoicePdf(data: InvoiceExportData, designLabel = 
   doc.setFillColor(255, 254, 250);
   doc.rect(0, 0, pageW, pageH, 'F');
 
+  // Warm Ivory Masthead Band (drawn BEFORE header text!)
+  doc.setFillColor(253, 249, 238);
+  doc.rect(0, 7, pageW, 118, 'F');
+  doc.setDrawColor(232, 223, 202);
+  doc.setLineWidth(1);
+  doc.line(0, 125, pageW, 125);
+
   // Solid CMYK top stripe
   const seg = pageW / 4;
   doc.setFillColor(6, 182, 212); doc.rect(0, 0, seg, 7, 'F');
@@ -82,27 +89,24 @@ export async function downloadInvoicePdf(data: InvoiceExportData, designLabel = 
   doc.setTextColor(Number(sale.due_paise || 0) > 0 ? 190 : 4, Number(sale.due_paise || 0) > 0 ? 18 : 120, Number(sale.due_paise || 0) > 0 ? 60 : 87);
   doc.text(`Status: ${String(sale.payment_status).toUpperCase()}`, pageW - 36, 110, { align: 'right' });
 
-  // Warm ivory divider
-  doc.setDrawColor(229, 222, 201);
-  doc.setLineWidth(1);
-  doc.line(36, 122, pageW - 36, 122);
-
-  // Customer Details — warm ivory card
-  doc.setFillColor(250, 246, 238);
-  doc.setDrawColor(232, 224, 206);
-  doc.roundedRect(36, 132, pageW - 72, 46, 8, 8, 'FD');
+  // Customer Details — warm ivory card with cyan left accent bar
+  doc.setFillColor(250, 246, 236);
+  doc.setDrawColor(234, 225, 204);
+  doc.roundedRect(36, 136, pageW - 72, 48, 8, 8, 'FD');
+  doc.setFillColor(6, 182, 212);
+  doc.rect(36, 136, 4.5, 48, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
   doc.setTextColor(14, 116, 144);
-  doc.text('BILL TO', 48, 148);
+  doc.text('BILL TO', 49, 152);
   doc.setFontSize(12);
   doc.setTextColor(15, 23, 42);
-  doc.text(String(sale.customer_name), 48, 163);
+  doc.text(String(sale.customer_name), 49, 168);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
   doc.setTextColor(71, 85, 105);
   const custLine = [sale.customer_mobile ? `Mob: ${sale.customer_mobile}` : '', sale.customer_address || ''].filter(Boolean).join(' · ');
-  if (custLine) doc.text(custLine, pageW - 48, 162, { align: 'right' });
+  if (custLine) doc.text(custLine, pageW - 48, 166, { align: 'right' });
 
   const pdfAmt = (paise: number) => `Rs. ${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
