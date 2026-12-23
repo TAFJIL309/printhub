@@ -3,7 +3,7 @@
 import React, { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { ArrowRight, Sparkles } from 'lucide-react';
+import { ArrowRight, Sparkles, WifiOff } from 'lucide-react';
 import { PrintHubLogo } from '@/components/brand/PrintHubLogo';
 import { useApp } from '@/components/providers/AppProvider';
 import { Button } from '@/components/ui/primitives';
@@ -26,14 +26,17 @@ export default function SplashPage() {
       <div className="absolute bottom-0 right-0 h-[28rem] w-[28rem] rounded-full bg-magenta/20 blur-3xl pointer-events-none" />
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 h-80 w-80 rounded-full bg-electric-blue/15 blur-3xl pointer-events-none" />
 
-      <div className="relative z-10 p-6 sm:p-10 flex items-center justify-between">
+      <div className="relative z-10 p-6 sm:p-10 flex items-start justify-between gap-4">
         <PrintHubLogo darkText showSubline />
-        <div className="flex items-center gap-3">
-          <Link href="/setup" className="text-xs font-semibold text-cyan hover:underline">
-            New Shop Setup
-          </Link>
+        <div className="flex flex-col items-end gap-1.5 shrink-0">
           <Link href="/login">
-            <Button size="sm" variant="primary">Sign In</Button>
+            <Button size="sm" variant="primary" className="min-w-[108px]">Sign In</Button>
+          </Link>
+          <Link
+            href="/login?mode=offline"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-cyan transition-colors"
+          >
+            <WifiOff className="h-3 w-3" /> Offline Login
           </Link>
         </div>
       </div>

@@ -79,6 +79,7 @@ function LoginContent() {
   const [offlineLoading, setOfflineLoading] = useState(false);
   const [offlineFails, setOfflineFails] = useState(0);
   const [offlineLockUntil, setOfflineLockUntil] = useState(0);
+  const [showManualOffline, setShowManualOffline] = useState(false);
 
   // Optional backup password drawer (hidden by default so login screen stays 1-button Google)
   const [showBackup, setShowBackup] = useState(false);
@@ -88,6 +89,7 @@ function LoginContent() {
   const [loading, setLoading] = useState(false);
 
   const isOffline = localOffline || ctxOffline;
+  const showOfflinePanel = isOffline || showManualOffline;
 
   useEffect(() => {
     const syncNet = () => {
@@ -127,6 +129,10 @@ function LoginContent() {
       const badEmail = searchParams.get('email');
       const base = ERROR_MESSAGES[errKey] || 'Sign-in failed. Please try again.';
       setError(badEmail ? `${base} (${badEmail})` : base);
+    }
+    if (searchParams.get('mode') === 'offline') {
+      setShowManualOffline(true);
+      setOfflineVerifier(readOfflineVerifierLocal());
     }
   }, [searchParams]);
 
@@ -402,8 +408,8 @@ function LoginContent() {
             </div>
           )}
 
-          {isOffline ? (
-            /* Automatic Offline Mode Login Panel — Simple Offline Login ID & Password */
+          {showOfflinePanel ? (
+            /* Offline Login Panel — auto-shown when offline OR opened manually via Offline Login button */
             <div className="rounded-2xl bg-surface-card border-2 border-cyan/40 p-5 shadow-card space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex items-start gap-2.5">
@@ -411,11 +417,13 @@ function LoginContent() {
                     <WifiOff className="h-4 w-4" />
                   </div>
                   <div>
-                    <div className="font-display font-bold text-sm text-ink">Offline Mode Detected</div>
+                    <div className="font-display font-bold text-sm text-ink">
+                      {isOffline ? 'Offline Mode Detected' : 'Offline Login (ID & Password)'}
+                    </div>
                     <p className="text-[11px] text-ink-subtle mt-0.5 leading-relaxed">
                       {offlineVerifier
-                        ? 'Internet band hai — apni Offline Login ID aur Password daal kar turant POS Billing kholein.'
-                        : 'Internet band hai. Ek baar internet ON karke Owner → Permissions me Offline Login ID & Password set karein.'}
+                        ? 'Apni Offline Login ID aur Password daal kar turant POS Billing kholein.'
+                        : 'Is device par Offline Login ID & Password abhi set nahi hai. Owner → Permissions me set karein.'}
                     </p>
                   </div>
                 </div>
@@ -494,13 +502,29 @@ function LoginContent() {
                 </div>
               )}
 
-              <div className="text-[10.5px] text-ink-subtle text-center pt-1 border-t border-surface-border">
-                Internet wapas aate hi Google Login aur live sync automatically chalu ho jayega.
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-surface-border text-[10.5px] text-ink-subtle">
+                <span>
+                  {isOffline
+                    ? 'Internet wapas aate hi Google Login auto-enable ho jayega.'
+                    : 'Offline mode ke liye saved ID & Password.'}
+                </span>
+                {!isOffline && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowManualOffline(false);
+                      setError('');
+                    }}
+                    className="font-semibold text-electric-blue hover:underline whitespace-nowrap"
+                  >
+                    ← Google Login
+                  </button>
+                )}
               </div>
             </div>
           ) : (
-            /* Online Primary Google Sign-In Button */
-            <div className="space-y-3">
+            /* Online Primary Google Sign-In Button + Direct Offline Login Option Underneath */
+            <div className="space-y-2.5">
               <button
                 type="button"
                 onClick={handleGoogleLogin}
@@ -509,6 +533,19 @@ function LoginContent() {
               >
                 <GoogleIcon className="h-5 w-5 shrink-0" />
                 <span>{googleLoading ? 'Opening Google Sign-In...' : 'Continue with Google'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setOfflineVerifier(readOfflineVerifierLocal());
+                  setShowManualOffline(true);
+                }}
+                className="w-full h-10 rounded-xl bg-surface-low hover:bg-surface-high border border-surface-border text-ink font-semibold text-xs flex items-center justify-center gap-2 transition-colors"
+              >
+                <WifiOff className="h-3.5 w-3.5 text-cyan-700 dark:text-cyan" />
+                <span>Offline Login (ID &amp; Password)</span>
               </button>
 
               {googleEnabled === false && (
@@ -526,8 +563,8 @@ function LoginContent() {
             </div>
           </div>
 
-          {/* Discrete collapsed backup password drawer (only when online) */}
-          {!isOffline && (
+          {/* Discrete collapsed backup password drawer (only when online and not in Offline Login panel) */}
+          {!showOfflinePanel && (
           <div className="pt-1 border-t border-surface-border">
             <button
               type="button"
