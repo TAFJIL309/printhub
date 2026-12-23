@@ -7,6 +7,7 @@ import { formatDateTimeIST, formatINR } from '@/lib/format';
 import { downloadCsv, downloadExcel, downloadPdfTable } from '@/lib/export';
 import {
   readOfflineQueue,
+  removeOfflineBill,
   syncOfflineQueue,
   type OfflineQueuedBill,
   type OfflineReceiptData,
@@ -26,6 +27,7 @@ export default function InvoicesPage() {
   const [cancelTarget, setCancelTarget] = useState<{ saleId: string; invNo: string } | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const [removeOfflineTarget, setRemoveOfflineTarget] = useState<OfflineQueuedBill | null>(null);
 
   const load = async () => {
     setOfflineBills(readOfflineQueue());
@@ -87,6 +89,18 @@ export default function InvoicesPage() {
   };
 
   useEffect(() => { load(); }, [status]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-refresh list whenever pending offline bills finish auto-syncing in background
+  useEffect(() => {
+    if (offlineBills.length === 0) return;
+    const id = window.setInterval(() => {
+      const latest = readOfflineQueue();
+      if (latest.length !== offlineBills.length) {
+        load();
+      }
+    }, 3000);
+    return () => window.clearInterval(id);
+  }, [offlineBills.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openCancelModal = (saleId: string, invNo: string) => {
     setCancelTarget({ saleId, invNo });
@@ -187,6 +201,15 @@ export default function InvoicesPage() {
                       <Eye className="h-3.5 w-3.5" /> View / Print
                     </Button>
                   )}
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-8 w-8 text-danger"
+                    title="Remove pending offline bill"
+                    onClick={() => setRemoveOfflineTarget(ob)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
                 </div>
               </div>
             ))}
@@ -321,6 +344,38 @@ export default function InvoicesPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(removeOfflineTarget)}
+        onClose={() => setRemoveOfflineTarget(null)}
+        title={`Remove Offline Bill ${removeOfflineTarget?.offlineNumber || ''}?`}
+        subtitle="Ye bill sirf is device ke pending sync queue se hat jayega."
+        maxWidth="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-ink-subtle">
+            Kya aap <strong>{removeOfflineTarget?.offlineNumber || 'this offline bill'}</strong> (₹{removeOfflineTarget?.totalRupees?.toLocaleString('en-IN')}) ko delete karna chahte hain?
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setRemoveOfflineTarget(null)}>Cancel</Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                if (removeOfflineTarget) {
+                  removeOfflineBill(removeOfflineTarget.idempotencyKey);
+                  setOfflineBills(readOfflineQueue());
+                  toast({ title: 'Pending offline bill removed', tone: 'info' });
+                }
+                setRemoveOfflineTarget(null);
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Delete
+            </Button>
+          </div>
+        </div>
       </Modal>
     </div>
     </>

@@ -111,7 +111,7 @@ export async function syncOfflineQueue(): Promise<{ synced: number; failed: numb
 
   for (const bill of queue) {
     try {
-      const payload = { ...bill.payload };
+      const payload: Record<string, unknown> = { ...bill.payload, allowNegativeStock: true };
 
       if (!payload.branchId || String(payload.customerId || '').startsWith('offline-') || !payload.customerId) {
         await ensureFallbacks();
