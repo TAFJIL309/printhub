@@ -68,6 +68,58 @@ interface AppContextValue {
   hasPerm: (perm: string) => boolean;
 }
 
+const OFFLINE_SESSION_KEY = 'ph_offline_session_cache_v1';
+
+function saveOfflineSessionSnapshot(snapshot: {
+  user: AuthUser;
+  business: BusinessInfo | null;
+  branches: BranchInfo[];
+  workspaceMode: 'demo' | 'production';
+}) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(OFFLINE_SESSION_KEY, JSON.stringify(snapshot));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function clearOfflineSessionSnapshot() {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(OFFLINE_SESSION_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function readOfflineSessionSnapshot(): {
+  user: AuthUser;
+  business: BusinessInfo | null;
+  branches: BranchInfo[];
+  workspaceMode: 'demo' | 'production';
+} | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(OFFLINE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.user?.id ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function warmServiceWorkerOfflineCache() {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !navigator.onLine) return;
+  navigator.serviceWorker.ready
+    .then((reg) => {
+      const target = navigator.serviceWorker.controller || reg.active;
+      target?.postMessage({ type: 'WARM_OFFLINE_CACHE' });
+    })
+    .catch(() => undefined);
+}
+
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -119,6 +171,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch('/api/auth/me', { cache: 'no-store' });
       // Keep current logged-in state intact on transient server errors (503/5xx)
       if (!res.ok) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          const cached = readOfflineSessionSnapshot();
+          if (cached) {
+            setUser(cached.user);
+            setBusiness(cached.business);
+            setBranches(cached.branches || []);
+            setWorkspaceMode(cached.workspaceMode || 'production');
+            return true;
+          }
+        }
         return false;
       }
       const data = await res.json();
@@ -134,13 +196,30 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             ? prev
             : ''
         );
+        saveOfflineSessionSnapshot({
+          user: data.user,
+          business: data.business,
+          branches: data.branches || [],
+          workspaceMode: data.workspaceMode || 'production',
+        });
+        warmServiceWorkerOfflineCache();
         return true;
       } else if (!data.transientError) {
         setUser(null);
+        clearOfflineSessionSnapshot();
         return false;
       }
       return false;
     } catch {
+      // Offline / network unreachable: restore UI snapshot so cached POS & offline bill queue keep working
+      const cached = readOfflineSessionSnapshot();
+      if (cached) {
+        setUser(cached.user);
+        setBusiness(cached.business);
+        setBranches(cached.branches || []);
+        setWorkspaceMode(cached.workspaceMode || 'production');
+        return true;
+      }
       return false;
     } finally {
       setLoadingAuth(false);

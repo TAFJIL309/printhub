@@ -141,9 +141,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [isOnline, setIsOnline] = useState(true);
   const [queuedCount, setQueuedCount] = useState(0);
 
-  // Redirect to login if unauthenticated
+  // Redirect to login if unauthenticated (never kick offline user with cached session out of POS)
   useEffect(() => {
     if (!loadingAuth && !user) {
+      if (typeof window !== 'undefined' && !navigator.onLine && window.localStorage.getItem('ph_offline_session_cache_v1')) {
+        return;
+      }
       router.replace('/login');
     }
   }, [loadingAuth, user, router]);
@@ -297,6 +300,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   const handleLogout = async () => {
+    try {
+      window.localStorage.removeItem('ph_offline_session_cache_v1');
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_OFFLINE_CACHE' });
+      }
+    } catch {
+      // ignore
+    }
     await fetch('/api/auth/logout', { method: 'POST' });
     await refreshSession();
     router.push('/login');

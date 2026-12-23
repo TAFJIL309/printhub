@@ -6,8 +6,11 @@ const path = require('node:path');
 
 let mainWindow = null;
 let lastFailedUrl = '';
+let triedOfflinePosFallback = false;
 let updateCheckInFlight = false;
 let promptedVersion = '';
+
+const OFFLINE_ERROR_CODES = new Set([-106, -105, -102, -118, -21, -7]);
 
 const DEFAULT_CONFIG_PATH = path.join(__dirname, 'config.json');
 const USER_CONFIG_PATH = () => path.join(app.getPath('userData'), 'config.json');
@@ -248,6 +251,10 @@ function createWindow() {
 
   // Persist login cookies immediately after every page load
   mainWindow.webContents.on('did-finish-load', () => {
+    const loadedUrl = mainWindow?.webContents.getURL() || '';
+    if (loadedUrl && !loadedUrl.startsWith('file://')) {
+      triedOfflinePosFallback = false;
+    }
     flushCookiesSafe();
   });
 
@@ -275,11 +282,22 @@ function createWindow() {
     }
   });
 
-  // Show clean offline retry screen if server/internet is unreachable
+  // Try cached /pos first on offline error; only show offline screen if cache isn't available
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;
     if (validatedURL && !validatedURL.startsWith('file://')) {
       lastFailedUrl = validatedURL;
+      const appOrigin = getConfiguredUrl();
+      if (
+        OFFLINE_ERROR_CODES.has(errorCode) &&
+        appOrigin &&
+        !triedOfflinePosFallback &&
+        !validatedURL.includes('/pos')
+      ) {
+        triedOfflinePosFallback = true;
+        mainWindow.loadURL(`${appOrigin}/pos`);
+        return;
+      }
       mainWindow.loadFile(path.join(__dirname, 'offline.html'));
     }
   });
@@ -302,8 +320,16 @@ ipcMain.handle('ph:save-url', (_event, url) => {
 });
 ipcMain.handle('ph:retry', () => {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  triedOfflinePosFallback = false;
   const target = lastFailedUrl || getConfiguredUrl();
   if (target) mainWindow.loadURL(target);
+  else mainWindow.loadFile(path.join(__dirname, 'setup.html'));
+});
+ipcMain.handle('ph:open-pos', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  triedOfflinePosFallback = true;
+  const appOrigin = getConfiguredUrl();
+  if (appOrigin) mainWindow.loadURL(`${appOrigin}/pos`);
   else mainWindow.loadFile(path.join(__dirname, 'setup.html'));
 });
 ipcMain.handle('ph:open-setup', () => {

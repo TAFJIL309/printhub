@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
-import { INVOICE_DESIGNS } from '@/components/invoice/InvoiceTemplate';
 import { useApp } from '@/components/providers/AppProvider';
 import { Badge, Button, Card, Input, Label, PageHeader, Textarea } from '@/components/ui/primitives';
 
@@ -24,7 +23,12 @@ export default function SettingsPage() {
     e.preventDefault();
     const res = await fetch('/api/admin', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'update_settings', business: biz, settingKey: 'invoice_preferences', settingValue: prefs }),
+      body: JSON.stringify({
+        action: 'update_settings',
+        business: biz,
+        settingKey: 'invoice_preferences',
+        settingValue: { ...prefs, defaultDesign: 'classic' },
+      }),
     });
     const d = await res.json();
     if (!res.ok) return toast({ title: d.error, tone: 'error' });
@@ -66,25 +70,20 @@ export default function SettingsPage() {
 
           <div className="pt-4 border-t border-surface-border space-y-3">
             <h3 className="font-display font-bold text-sm">Invoice Design Preferences</h3>
-            <div>
-              <Label>Default Bill Design (5 Styles — All use Solid Black PRINT HUB Logo)</Label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 mt-1">
-                {INVOICE_DESIGNS.map((d) => (
-                  <button
-                    key={d.key}
-                    type="button"
-                    onClick={() => setPrefs({ ...prefs, defaultDesign: d.key })}
-                    className={`text-left p-2.5 rounded-xl border text-[11px] transition-all ${
-                      (prefs.defaultDesign || 'classic') === d.key
-                        ? 'border-electric-blue bg-blue-500/10 ring-1 ring-electric-blue/30 font-bold text-ink'
-                        : 'border-surface-border bg-surface-low text-ink-muted hover:bg-surface-high'
-                    }`}
-                  >
-                    <div className="truncate">{d.name}</div>
-                    <div className="text-[10px] font-normal text-ink-subtle mt-0.5">{d.tag}</div>
-                  </button>
-                ))}
+            <div className="flex items-center justify-between gap-3 p-3 rounded-xl border border-[#E5DEC9] bg-[#FAF6EE] text-[#0F172A]">
+              <div className="flex items-center gap-2.5 text-xs">
+                <span className="inline-flex items-center gap-0.5">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: '#06B6D4' }} />
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: '#EC4899' }} />
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: '#EAB308' }} />
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: '#0F172A' }} />
+                </span>
+                <div>
+                  <div className="font-bold">Classic Corporate (Active Design)</div>
+                  <div className="text-[10.5px] text-slate-600">White &amp; Ivory layout with CMYK accents (PDF, PNG &amp; Print)</div>
+                </div>
               </div>
+              <Badge tone="green">Default</Badge>
             </div>
             <div className="flex flex-wrap gap-4 text-xs">
               <label className="flex items-center gap-1.5"><input type="checkbox" checked={prefs.showUpiQr !== false} onChange={(e) => setPrefs({ ...prefs, showUpiQr: e.target.checked })} /> Show UPI QR</label>

@@ -19,71 +19,95 @@ export interface InvoiceExportData {
  * Generates an ultra-crisp vector PDF invoice (black PRINT HUB text on white page,
  * guaranteed legible on every device, viewer & printer).
  */
-export async function downloadInvoicePdf(data: InvoiceExportData, designLabel = 'Classic') {
+export async function downloadInvoicePdf(data: InvoiceExportData, designLabel = 'Classic Corporate') {
   const { sale, items, business, bank, upi, preferences } = data;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+
+  // Warm White / Ivory canvas
+  doc.setFillColor(255, 254, 250);
+  doc.rect(0, 0, pageW, pageH, 'F');
 
   // Solid CMYK top stripe
   const seg = pageW / 4;
-  doc.setFillColor(6, 182, 212); doc.rect(0, 0, seg, 6, 'F');
-  doc.setFillColor(236, 72, 153); doc.rect(seg, 0, seg, 6, 'F');
-  doc.setFillColor(250, 204, 21); doc.rect(seg * 2, 0, seg, 6, 'F');
-  doc.setFillColor(0, 0, 0); doc.rect(seg * 3, 0, seg, 6, 'F');
+  doc.setFillColor(6, 182, 212); doc.rect(0, 0, seg, 7, 'F');
+  doc.setFillColor(236, 72, 153); doc.rect(seg, 0, seg, 7, 'F');
+  doc.setFillColor(234, 179, 8); doc.rect(seg * 2, 0, seg, 7, 'F');
+  doc.setFillColor(15, 23, 42); doc.rect(seg * 3, 0, seg, 7, 'F');
 
-  // Black PRINT HUB wordmark (always visible!)
-  doc.setTextColor(0, 0, 0);
+  // Deep Navy + Cyan PRINT HUB wordmark (always crisp on ivory!)
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(22);
-  doc.text(String(business?.name || BRAND.name), 36, 44);
+  doc.setTextColor(15, 23, 42);
+  doc.text('PRINT', 36, 44);
+  const printW = doc.getTextWidth('PRINT ');
+  doc.setTextColor(14, 116, 144);
+  doc.text(String(business?.name || BRAND.name).replace(/^PRINT\s*/i, '') || 'HUB', 36 + printW, 44);
+  // Thin CMYK underline beneath wordmark
+  doc.setFillColor(6, 182, 212); doc.rect(36, 50, 28, 2.5, 'F');
+  doc.setFillColor(236, 72, 153); doc.rect(64, 50, 28, 2.5, 'F');
+  doc.setFillColor(234, 179, 8); doc.rect(92, 50, 28, 2.5, 'F');
+  doc.setFillColor(15, 23, 42); doc.rect(120, 50, 28, 2.5, 'F');
+
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
-  doc.setTextColor(51, 65, 85);
-  doc.text(String(business?.tagline || BRAND.tagline), 36, 59);
-  doc.text(String(business?.address || BRAND.address), 36, 73, { maxWidth: 300 });
-  doc.text(`Mob: ${String(business?.mobile || BRAND.mobile)}  |  ${String(business?.email || BRAND.email)}`, 36, 95);
+  doc.setTextColor(71, 85, 105);
+  doc.text(String(business?.tagline || BRAND.tagline), 36, 65);
+  doc.text(String(business?.address || BRAND.address), 36, 79, { maxWidth: 300 });
+  doc.text(`Mob: ${String(business?.mobile || BRAND.mobile)}  |  ${String(business?.email || BRAND.email)}`, 36, 99);
   if (business?.gstin) {
     doc.setFont('helvetica', 'bold');
-    doc.setTextColor(0, 0, 0);
-    doc.text(`GSTIN: ${String(business.gstin)}`, 36, 108);
+    doc.setTextColor(14, 116, 144);
+    doc.text(`GSTIN: ${String(business.gstin)}`, 36, 112);
   }
 
-  // Invoice Meta box (right)
-  doc.setTextColor(0, 0, 0);
+  // Invoice Meta box (right) — soft ivory badge with cyan border
+  doc.setFillColor(250, 246, 238);
+  doc.setDrawColor(6, 182, 212);
+  doc.setLineWidth(0.9);
+  doc.roundedRect(pageW - 196, 26, 160, 22, 10, 10, 'FD');
+  doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text(Number(sale.is_gst_invoice) ? 'TAX INVOICE (GST)' : `INVOICE · ${designLabel.toUpperCase()}`, pageW - 36, 40, { align: 'right' });
+  doc.setFontSize(9.5);
+  doc.text(Number(sale.is_gst_invoice) ? 'TAX INVOICE (GST)' : designLabel.toUpperCase(), pageW - 116, 40.5, { align: 'center' });
   doc.setFontSize(16);
-  doc.text(String(sale.invoice_number), pageW - 36, 62, { align: 'right' });
+  doc.text(String(sale.invoice_number), pageW - 36, 68, { align: 'right' });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9.5);
-  doc.setTextColor(51, 65, 85);
-  doc.text(`Date: ${formatDateTimeIST(String(sale.sale_date))}`, pageW - 36, 78, { align: 'right' });
-  doc.text(`Branch: ${String(sale.branch_name || 'Barhi HO')}`, pageW - 36, 92, { align: 'right' });
-  doc.text(`Status: ${String(sale.payment_status).toUpperCase()}`, pageW - 36, 106, { align: 'right' });
-
-  doc.setDrawColor(15, 23, 42);
-  doc.setLineWidth(1.2);
-  doc.line(36, 120, pageW - 36, 120);
-
-  // Customer Details
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Date: ${formatDateTimeIST(String(sale.sale_date))}`, pageW - 36, 83, { align: 'right' });
+  doc.text(`Branch: ${String(sale.branch_name || 'Barhi HO')}`, pageW - 36, 96, { align: 'right' });
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
-  doc.setTextColor(100, 116, 139);
-  doc.text('BILL TO', 36, 138);
+  doc.setTextColor(Number(sale.due_paise || 0) > 0 ? 190 : 4, Number(sale.due_paise || 0) > 0 ? 18 : 120, Number(sale.due_paise || 0) > 0 ? 60 : 87);
+  doc.text(`Status: ${String(sale.payment_status).toUpperCase()}`, pageW - 36, 110, { align: 'right' });
+
+  // Warm ivory divider
+  doc.setDrawColor(229, 222, 201);
+  doc.setLineWidth(1);
+  doc.line(36, 122, pageW - 36, 122);
+
+  // Customer Details — warm ivory card
+  doc.setFillColor(250, 246, 238);
+  doc.setDrawColor(232, 224, 206);
+  doc.roundedRect(36, 132, pageW - 72, 46, 8, 8, 'FD');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(14, 116, 144);
+  doc.text('BILL TO', 48, 148);
   doc.setFontSize(12);
-  doc.setTextColor(0, 0, 0);
-  doc.text(String(sale.customer_name), 36, 154);
+  doc.setTextColor(15, 23, 42);
+  doc.text(String(sale.customer_name), 48, 163);
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(9.5);
-  doc.setTextColor(51, 65, 85);
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
   const custLine = [sale.customer_mobile ? `Mob: ${sale.customer_mobile}` : '', sale.customer_address || ''].filter(Boolean).join(' · ');
-  if (custLine) doc.text(custLine, 36, 168);
+  if (custLine) doc.text(custLine, pageW - 48, 162, { align: 'right' });
 
   const pdfAmt = (paise: number) => `Rs. ${(paise / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
   autoTable(doc, {
-    startY: 184,
+    startY: 192,
     margin: { left: 36, right: 36 },
     head: [['#', 'Item / Service Description', 'Size / Qty', 'Rate', 'Amount']],
     body: items.map((it, idx) => [
@@ -93,9 +117,9 @@ export async function downloadInvoicePdf(data: InvoiceExportData, designLabel = 
       pdfAmt(Number(it.unit_price_paise)),
       pdfAmt(Number(it.line_total_paise)),
     ]),
-    styles: { fontSize: 9.5, cellPadding: 7, textColor: [15, 23, 42] },
-    headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold' },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
+    styles: { fontSize: 9.5, cellPadding: 7, textColor: [15, 23, 42], lineColor: [239, 233, 220], lineWidth: 0.5 },
+    headStyles: { fillColor: [245, 239, 226], textColor: [15, 23, 42], fontStyle: 'bold', lineColor: [6, 182, 212], lineWidth: 1.1 },
+    alternateRowStyles: { fillColor: [253, 251, 245] },
     columnStyles: {
       2: { halign: 'right' },
       3: { halign: 'right' },
@@ -169,72 +193,97 @@ export async function downloadInvoicePdf(data: InvoiceExportData, designLabel = 
   doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(100, 116, 139);
   doc.text(`Powered by ${BRAND.poweredBy}`, pageW - 36, 800, { align: 'right' });
 
+  // Bottom CMYK edge stripe
+  doc.setFillColor(6, 182, 212); doc.rect(0, pageH - 5, seg, 5, 'F');
+  doc.setFillColor(236, 72, 153); doc.rect(seg, pageH - 5, seg, 5, 'F');
+  doc.setFillColor(234, 179, 8); doc.rect(seg * 2, pageH - 5, seg, 5, 'F');
+  doc.setFillColor(15, 23, 42); doc.rect(seg * 3, pageH - 5, seg, 5, 'F');
+
   doc.save(`PRINT_HUB_${String(sale.invoice_number)}.pdf`);
 }
 
 /**
  * Generates a high-DPI PNG bill photo ready for direct WhatsApp / mobile sharing.
- * Rendered directly on Canvas 2D with solid pure BLACK PRINT HUB text on crisp white background.
+ * Rendered directly on Canvas 2D in White Ivory & CMYK Classic Corporate palette.
  */
-export async function downloadInvoicePhotoPng(data: InvoiceExportData, designLabel = 'Classic') {
+export async function downloadInvoicePhotoPng(data: InvoiceExportData, designLabel = 'Classic Corporate') {
   const { sale, items, business, upi, preferences } = data;
   const W = 1080;
   const rowH = 54;
-  const baseH = 680 + items.length * rowH;
+  const baseH = 690 + items.length * rowH;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = baseH;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  // White background
-  ctx.fillStyle = '#FFFFFF';
+  // Warm Ivory White background
+  ctx.fillStyle = '#FFFEFA';
   ctx.fillRect(0, 0, W, baseH);
 
   // CMYK top bar
   const seg = W / 4;
   ctx.fillStyle = '#06B6D4'; ctx.fillRect(0, 0, seg, 14);
   ctx.fillStyle = '#EC4899'; ctx.fillRect(seg, 0, seg, 14);
-  ctx.fillStyle = '#FACC15'; ctx.fillRect(seg * 2, 0, seg, 14);
-  ctx.fillStyle = '#000000'; ctx.fillRect(seg * 3, 0, seg, 14);
+  ctx.fillStyle = '#EAB308'; ctx.fillRect(seg * 2, 0, seg, 14);
+  ctx.fillStyle = '#0F172A'; ctx.fillRect(seg * 3, 0, seg, 14);
 
-  // Solid BLACK PRINT HUB brand header
-  ctx.fillStyle = '#000000';
+  // Deep Navy + Cyan PRINT HUB brand header
+  const bizTitle = String(business?.name || BRAND.name);
   ctx.font = 'bold 46px system-ui, sans-serif';
-  ctx.fillText(String(business?.name || BRAND.name), 56, 86);
-  ctx.fillStyle = '#334155';
-  ctx.font = '600 20px system-ui, sans-serif';
-  ctx.fillText(String(business?.tagline || BRAND.tagline), 56, 118);
+  if (/^PRINT\s+HUB$/i.test(bizTitle)) {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillText('PRINT', 56, 86);
+    const pw = ctx.measureText('PRINT ').width;
+    ctx.fillStyle = '#0E7490';
+    ctx.fillText('HUB', 56 + pw, 86);
+  } else {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillText(bizTitle, 56, 86);
+  }
+  // Thin CMYK underline
+  ctx.fillStyle = '#06B6D4'; ctx.fillRect(56, 98, 56, 5);
+  ctx.fillStyle = '#EC4899'; ctx.fillRect(112, 98, 56, 5);
+  ctx.fillStyle = '#EAB308'; ctx.fillRect(168, 98, 56, 5);
+  ctx.fillStyle = '#0F172A'; ctx.fillRect(224, 98, 56, 5);
+
+  ctx.fillStyle = '#475569';
+  ctx.font = '600 19px system-ui, sans-serif';
+  ctx.fillText(String(business?.tagline || BRAND.tagline), 56, 128);
   ctx.font = '18px system-ui, sans-serif';
-  ctx.fillText(String(business?.address || BRAND.address).slice(0, 62), 56, 148);
-  ctx.fillText(`Mob: ${String(business?.mobile || BRAND.mobile)}`, 56, 174);
+  ctx.fillText(String(business?.address || BRAND.address).slice(0, 62), 56, 156);
+  ctx.fillText(`Mob: ${String(business?.mobile || BRAND.mobile)}`, 56, 182);
 
   // Invoice Meta right
   ctx.textAlign = 'right';
-  ctx.fillStyle = '#000000';
-  ctx.font = 'bold 20px system-ui, sans-serif';
-  ctx.fillText(Number(sale.is_gst_invoice) ? 'TAX INVOICE' : `INVOICE · ${designLabel.toUpperCase()}`, W - 56, 72);
+  ctx.fillStyle = '#0E7490';
+  ctx.font = 'bold 18px system-ui, sans-serif';
+  ctx.fillText(Number(sale.is_gst_invoice) ? 'TAX INVOICE (GST)' : designLabel.toUpperCase(), W - 56, 72);
+  ctx.fillStyle = '#0F172A';
   ctx.font = 'bold 34px monospace';
   ctx.fillText(String(sale.invoice_number), W - 56, 114);
   ctx.fillStyle = '#475569';
   ctx.font = '18px system-ui, sans-serif';
   ctx.fillText(formatDateTimeIST(String(sale.sale_date)), W - 56, 148);
-  ctx.fillStyle = Number(sale.due_paise) > 0 ? '#DC2626' : '#059669';
+  ctx.fillStyle = Number(sale.due_paise) > 0 ? '#BE123C' : '#047857';
   ctx.font = 'bold 20px system-ui, sans-serif';
   ctx.fillText(String(sale.payment_status).toUpperCase(), W - 56, 178);
   ctx.textAlign = 'left';
 
   // Divider
-  ctx.fillStyle = '#000000';
-  ctx.fillRect(56, 204, W - 112, 3);
+  ctx.fillStyle = '#E5DEC9';
+  ctx.fillRect(56, 206, W - 112, 2);
 
-  // Customer info
-  ctx.fillStyle = '#F1F5F9';
+  // Customer info — soft ivory card
+  ctx.fillStyle = '#FAF6EE';
   ctx.fillRect(56, 224, W - 112, 86);
-  ctx.fillStyle = '#64748B';
+  ctx.strokeStyle = '#E8E0CE';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(56, 224, W - 112, 86);
+  ctx.fillStyle = '#0E7490';
   ctx.font = 'bold 16px system-ui, sans-serif';
   ctx.fillText('BILL TO', 78, 254);
-  ctx.fillStyle = '#000000';
+  ctx.fillStyle = '#0F172A';
   ctx.font = 'bold 26px system-ui, sans-serif';
   ctx.fillText(String(sale.customer_name), 78, 288);
   ctx.fillStyle = '#334155';
@@ -243,11 +292,13 @@ export async function downloadInvoicePhotoPng(data: InvoiceExportData, designLab
   ctx.fillText(String(sale.customer_mobile || ''), W - 78, 286);
   ctx.textAlign = 'left';
 
-  // Table Header
+  // Table Header — Ivory tint + cyan bottom accent
   let y = 338;
-  ctx.fillStyle = '#000000';
+  ctx.fillStyle = '#F5EFE2';
   ctx.fillRect(56, y, W - 112, 48);
-  ctx.fillStyle = '#FFFFFF';
+  ctx.fillStyle = '#06B6D4';
+  ctx.fillRect(56, y + 45, W - 112, 3);
+  ctx.fillStyle = '#0F172A';
   ctx.font = 'bold 18px system-ui, sans-serif';
   ctx.fillText('#', 76, y + 31);
   ctx.fillText('ITEM / SERVICE', 120, y + 31);
@@ -259,7 +310,7 @@ export async function downloadInvoicePhotoPng(data: InvoiceExportData, designLab
 
   y += 48;
   items.forEach((it, idx) => {
-    ctx.fillStyle = idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
+    ctx.fillStyle = idx % 2 === 0 ? '#FFFFFF' : '#FDFBF5';
     ctx.fillRect(56, y, W - 112, rowH);
     ctx.fillStyle = '#0F172A';
     ctx.font = '19px system-ui, sans-serif';
@@ -273,7 +324,7 @@ export async function downloadInvoicePhotoPng(data: InvoiceExportData, designLab
     ctx.font = 'bold 19px monospace';
     ctx.fillText(formatINR(Number(it.line_total_paise), true), W - 74, y + 34);
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#E2E8F0';
+    ctx.fillStyle = '#EFE9DC';
     ctx.fillRect(56, y + rowH - 1, W - 112, 1);
     y += rowH;
   });
@@ -282,16 +333,17 @@ export async function downloadInvoicePhotoPng(data: InvoiceExportData, designLab
   y += 30;
   const grandTotalPaise = Number(sale.grand_total_paise || 0);
   const duePaise = Number(sale.due_paise || 0);
-  ctx.fillStyle = '#000000';
-  ctx.font = 'bold 34px system-ui, sans-serif';
-  ctx.fillText('GRAND TOTAL', 600, y + 36);
+  ctx.fillStyle = '#0F172A';
+  ctx.font = 'bold 32px system-ui, sans-serif';
+  ctx.fillText('GRAND TOTAL', 560, y + 36);
   ctx.textAlign = 'right';
+  ctx.fillStyle = '#0E7490';
   ctx.fillText(formatINR(grandTotalPaise, true), W - 56, y + 36);
   ctx.font = 'bold 20px system-ui, sans-serif';
-  ctx.fillStyle = '#059669';
+  ctx.fillStyle = '#047857';
   ctx.fillText(`Paid: ${formatINR(Number(sale.paid_paise || 0), true)}`, W - 56, y + 70);
   if (duePaise > 0) {
-    ctx.fillStyle = '#DC2626';
+    ctx.fillStyle = '#BE123C';
     ctx.fillText(`Balance Due: ${formatINR(duePaise, true)}`, W - 56, y + 98);
   }
   ctx.textAlign = 'left';
@@ -315,11 +367,11 @@ export async function downloadInvoicePhotoPng(data: InvoiceExportData, designLab
         im.src = qrData;
       });
       ctx.drawImage(qrImg, 56, y, 128, 128);
-      ctx.fillStyle = '#000000';
+      ctx.fillStyle = '#0F172A';
       ctx.font = 'bold 18px system-ui, sans-serif';
       ctx.fillText('Scan & Pay (UPI)', 200, y + 54);
       ctx.font = '16px monospace';
-      ctx.fillStyle = '#334155';
+      ctx.fillStyle = '#475569';
       ctx.fillText(String(upi.upi_id), 200, y + 80);
     } catch { /* ignore */ }
   }
@@ -327,10 +379,16 @@ export async function downloadInvoicePhotoPng(data: InvoiceExportData, designLab
   // Footer
   ctx.fillStyle = '#64748B';
   ctx.font = '17px system-ui, sans-serif';
-  ctx.fillText(amountInIndianWords(grandTotalPaise), 56, baseH - 76);
-  ctx.fillStyle = '#000000';
+  ctx.fillText(amountInIndianWords(grandTotalPaise), 56, baseH - 80);
+  ctx.fillStyle = '#0F172A';
   ctx.font = 'bold 18px system-ui, sans-serif';
-  ctx.fillText(`Thank you for printing with PRINT HUB! · Powered by ${BRAND.poweredBy}`, 56, baseH - 36);
+  ctx.fillText(`Thank you for printing with PRINT HUB! · Powered by ${BRAND.poweredBy}`, 56, baseH - 42);
+
+  // Bottom CMYK bar
+  ctx.fillStyle = '#06B6D4'; ctx.fillRect(0, baseH - 10, seg, 10);
+  ctx.fillStyle = '#EC4899'; ctx.fillRect(seg, baseH - 10, seg, 10);
+  ctx.fillStyle = '#EAB308'; ctx.fillRect(seg * 2, baseH - 10, seg, 10);
+  ctx.fillStyle = '#0F172A'; ctx.fillRect(seg * 3, baseH - 10, seg, 10);
 
   const link = document.createElement('a');
   link.download = `PRINT_HUB_${String(sale.invoice_number)}.png`;

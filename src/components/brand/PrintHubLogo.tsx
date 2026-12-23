@@ -6,8 +6,10 @@ interface PrintHubLogoProps {
   compact?: boolean;
   showSubline?: boolean;
   darkText?: boolean;
-  /** Always renders PRINT HUB in pure solid black (#000000) regardless of dark mode — ideal for invoices, PDFs & job cards on white paper. */
+  /** Always renders PRINT HUB in pure solid black (#000000) regardless of dark mode — ideal for monochrome/thermal prints. */
   forceBlack?: boolean;
+  /** Always renders dark navy + electric blue + vibrant CMYK regardless of dark mode — ideal for white/ivory paper invoices & PDFs. */
+  forceLightPaper?: boolean;
   className?: string;
 }
 
@@ -21,6 +23,7 @@ export function PrintHubLogo({
   showSubline = false,
   darkText = false,
   forceBlack = false,
+  forceLightPaper = false,
   className = '',
 }: PrintHubLogoProps) {
   return (
@@ -49,11 +52,13 @@ export function PrintHubLogo({
               className={
                 forceBlack
                   ? 'text-black'
+                  : forceLightPaper
+                  ? 'text-[#0F172A]'
                   : darkText
                   ? 'text-white'
                   : 'text-deep-navy dark:text-white'
               }
-              style={forceBlack ? { color: '#000000' } : undefined}
+              style={forceBlack ? { color: '#000000' } : forceLightPaper ? { color: '#0F172A' } : undefined}
             >
               PRINT
             </span>
@@ -61,9 +66,11 @@ export function PrintHubLogo({
               className={
                 forceBlack
                   ? 'ml-1 text-black'
+                  : forceLightPaper
+                  ? 'ml-1 text-[#0E7490]'
                   : 'ml-1 text-electric-blue dark:text-cyan'
               }
-              style={forceBlack ? { color: '#000000' } : undefined}
+              style={forceBlack ? { color: '#000000' } : forceLightPaper ? { color: '#0E7490' } : undefined}
             >
               HUB
             </span>
@@ -76,11 +83,13 @@ export function PrintHubLogo({
               className={`flex-1 ${
                 forceBlack
                   ? 'bg-black'
+                  : forceLightPaper
+                  ? 'bg-[#0F172A]'
                   : darkText
                   ? 'bg-white'
                   : 'bg-deep-navy dark:bg-blue-400'
               }`}
-              style={forceBlack ? { backgroundColor: '#000000' } : undefined}
+              style={forceBlack ? { backgroundColor: '#000000' } : forceLightPaper ? { backgroundColor: '#0F172A' } : undefined}
             />
           </div>
           {showSubline && (
@@ -88,11 +97,13 @@ export function PrintHubLogo({
               className={`text-[9.5px] font-semibold leading-[1.3] tracking-wide mt-1.5 ${
                 forceBlack
                   ? 'text-slate-800'
+                  : forceLightPaper
+                  ? 'text-slate-600'
                   : darkText
                   ? 'text-slate-300'
                   : 'text-ink-subtle'
               }`}
-              style={forceBlack ? { color: '#1E293B' } : undefined}
+              style={forceBlack ? { color: '#1E293B' } : forceLightPaper ? { color: '#475569' } : undefined}
             >
               All Types of Printing Solutions
             </span>
