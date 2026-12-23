@@ -153,11 +153,11 @@ export default function PermissionsPage() {
       return toast({ title: 'Login ID kam se kam 3 characters ki honi chahiye.', tone: 'warning' });
     }
     const isAlreadyConfigured = Boolean(data.offlineLogin?.configured);
-    if (!isAlreadyConfigured && olPassword.length < 6) {
-      return toast({ title: 'Offline Password kam se kam 6 characters ka hona chahiye.', tone: 'warning' });
+    if (!isAlreadyConfigured && olPassword.length < 4) {
+      return toast({ title: 'Offline Password kam se kam 4 characters ka hona chahiye.', tone: 'warning' });
     }
-    if (olPassword && olPassword.length < 6) {
-      return toast({ title: 'Offline Password kam se kam 6 characters ka hona chahiye.', tone: 'warning' });
+    if (olPassword && olPassword.length < 4) {
+      return toast({ title: 'Offline Password kam se kam 4 characters ka hona chahiye.', tone: 'warning' });
     }
     if (olPassword && olPassword !== olConfirm) {
       return toast({ title: 'Dono passwords match nahi kar rahe.', tone: 'error' });
@@ -702,13 +702,13 @@ export default function PermissionsPage() {
             <Label htmlFor="ol-pw">
               {data.offlineLogin?.configured
                 ? 'New Offline Password (optional — sirf ID badalni ho to blank chhodein)'
-                : 'Offline Password (min 6 characters)'}
+                : 'Offline Password (min 4 characters)'}
             </Label>
             <Input
               id="ol-pw"
               type="password"
               required={!data.offlineLogin?.configured}
-              minLength={6}
+              minLength={4}
               value={olPassword}
               onChange={(e) => setOlPassword(e.target.value)}
               placeholder="Enter offline password"
@@ -720,7 +720,7 @@ export default function PermissionsPage() {
               id="ol-confirm"
               type="password"
               required={Boolean(olPassword)}
-              minLength={6}
+              minLength={4}
               value={olConfirm}
               onChange={(e) => setOlConfirm(e.target.value)}
               placeholder="Re-enter offline password"

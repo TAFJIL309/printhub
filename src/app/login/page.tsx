@@ -508,7 +508,7 @@ function LoginContent() {
                       value={offlineId}
                       onChange={(e) => setOfflineId(e.target.value)}
                       className="pl-10 h-10 font-mono"
-                      placeholder="e.g. PRINTHUB"
+                      placeholder="e.g. bill"
                     />
                   </div>
                 </div>

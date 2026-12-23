@@ -182,8 +182,19 @@ function buildMenu() {
     {
       label: 'PRINT HUB',
       submenu: [
+        { label: 'Offline Quick Bill (No Internet)', click: () => mainWindow?.loadFile(path.join(__dirname, 'offline-pos.html')) },
         { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => mainWindow?.webContents.reload() },
         { label: 'Force Refresh (Get Latest)', accelerator: 'CmdOrCtrl+Shift+R', click: () => mainWindow?.webContents.reloadIgnoringCache() },
+        {
+          label: 'Clear Stale Cache & Reload',
+          click: async () => {
+            try {
+              await session.defaultSession.clearCache();
+              await session.defaultSession.clearStorageData({ storages: ['cachestorage', 'serviceworkers'] });
+            } catch { /* ignore */ }
+            loadAppOrSetup();
+          },
+        },
         { label: 'Check for Updates…', click: () => checkForUpdates(true) },
         { type: 'separator' },
         { label: 'Change Server URL…', accelerator: 'CmdOrCtrl+Shift+U', click: () => mainWindow?.loadFile(path.join(__dirname, 'setup.html')) },
@@ -331,6 +342,10 @@ ipcMain.handle('ph:open-pos', () => {
   const appOrigin = getConfiguredUrl();
   if (appOrigin) mainWindow.loadURL(`${appOrigin}/pos`);
   else mainWindow.loadFile(path.join(__dirname, 'setup.html'));
+});
+ipcMain.handle('ph:open-offline-pos', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.loadFile(path.join(__dirname, 'offline-pos.html'));
 });
 ipcMain.handle('ph:open-setup', () => {
   mainWindow?.loadFile(path.join(__dirname, 'setup.html'));

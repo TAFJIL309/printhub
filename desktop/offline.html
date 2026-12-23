@@ -16,7 +16,7 @@
       padding: 24px;
     }
     .card {
-      max-width: 480px;
+      max-width: 500px;
       width: 100%;
       background: #131D33;
       border: 1px solid rgba(148, 163, 184, 0.25);
@@ -44,13 +44,14 @@
     .btns { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
     button {
       height: 40px;
-      padding: 0 16px;
+      padding: 0 15px;
       border-radius: 12px;
       border: 0;
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 700;
       cursor: pointer;
     }
+    .quick { background: #059669; color: #fff; }
     .pos { background: #0E7490; color: #fff; }
     .primary { background: #2563EB; color: #fff; }
     .outline { background: transparent; color: #CBD5E1; border: 1px solid rgba(148,163,184,0.35); }
@@ -66,13 +67,14 @@
     </div>
     <div class="body">
       <h1>Internet Band Hai — Offline Mode</h1>
-      <p>Cloud server abhi reachable nahi hai. Jaise hi internet wapas aayega, app automatically reconnect aur pending bills sync kar dega.</p>
+      <p>Abhi internet off hai. Neeche <strong>Offline Quick Bill</strong> dabao — bina internet ke bhi Flex Calculator &amp; Bill Printing turant chalegi!</p>
       <div class="tip">
-        <strong>Tip:</strong> Ek baar internet on karke login aur POS open kar lein — uske baad offline launch par cached POS billing automatically save rahega (internet aane par bills auto-sync honge).
+        <strong>Auto-Sync Tip:</strong> Ek baar net ON karke full ERP me login kar lein to poore 44+ services, products aur auto-sync queue bhi offline cache ho jayenge.
       </div>
       <div class="btns">
+        <button class="quick" onclick="window.printHubDesktop.openOfflinePos()">Offline Quick Bill</button>
         <button class="pos" onclick="window.printHubDesktop.openCachedPos()">Open Cached POS</button>
-        <button class="primary" onclick="window.printHubDesktop.retryConnection()">Retry Connection</button>
+        <button class="primary" onclick="window.printHubDesktop.retryConnection()">Retry Live ERP</button>
         <button class="outline" onclick="window.printHubDesktop.openUrlSetup()">Change URL</button>
       </div>
     </div>

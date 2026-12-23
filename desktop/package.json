@@ -1,7 +1,7 @@
 {
   "name": "print-hub-desktop",
   "productName": "PRINT HUB ERP",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "PRINT HUB – Smart ERP Pro Windows Desktop App (Safe Cloud Wrapper, Powered by OrinaTech)",
   "author": "OrinaTech",
   "main": "main.js",
@@ -18,6 +18,7 @@
   "build": {
     "appId": "in.printhub.erp",
     "productName": "PRINT HUB ERP",
+    "compression": "maximum",
     "copyright": "Copyright © 2026 PRINT HUB · Powered by OrinaTech",
     "directories": {
       "output": "dist",
@@ -28,6 +29,7 @@
       "preload.js",
       "setup.html",
       "offline.html",
+      "offline-pos.html",
       "config.json",
       "build/icon.png"
     ],

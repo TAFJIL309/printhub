@@ -1,4 +1,4 @@
-const CACHE_NAME = 'printhub-erp-v9';
+const CACHE_NAME = 'printhub-erp-v10';
 const STATIC_ASSETS = [
   '/manifest.json',
   '/icons/icon.svg',
@@ -86,7 +86,7 @@ self.addEventListener('message', (event) => {
         await Promise.allSettled(
           urls.map(async (u) => {
             try {
-              const res = await fetch(u, { credentials: 'same-origin', cache: 'no-cache' });
+              const res = await fetch(u, { credentials: 'same-origin', cache: 'reload' });
               const isLoginUrl = u === '/login';
               if (res && res.status === 200 && !res.redirected && (isLoginUrl || !res.url.includes('/login'))) {
                 await cache.put(u, res);
