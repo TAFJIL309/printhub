@@ -136,32 +136,92 @@ export default function PosBillingPage() {
   }, []);
 
   useEffect(() => {
-    const load = async () => {
-      const [pRes, sRes, cRes, payRes, hRes] = await Promise.all([
-        fetch('/api/products'),
-        fetch('/api/services'),
-        fetch('/api/customers'),
-        fetch('/api/payments'),
-        fetch('/api/pos/hold'),
-      ]);
-      const [pD, sD, cD, payD, hD] = await Promise.all([pRes.json(), sRes.json(), cRes.json(), payRes.json(), hRes.json()]);
-      setProducts(pD.products || []);
-      setServices(sD.services || []);
-      const custs = cD.customers || [];
-      setCustomers(custs);
-      if (custs.length > 0 && !selectedCustomerId) {
-        const walkin = custs.find((c: Record<string, unknown>) => c.is_walkin);
-        setSelectedCustomerId(String((walkin || custs[0]).id));
+    const CATALOG_KEY = 'ph_offline_pos_catalog_v1';
+    const hydrateFromCache = () => {
+      try {
+        const raw = window.localStorage.getItem(CATALOG_KEY);
+        if (!raw) return;
+        const c = JSON.parse(raw);
+        if (Array.isArray(c.products) && c.products.length > 0) setProducts(c.products);
+        if (Array.isArray(c.services) && c.services.length > 0) setServices(c.services);
+        if (Array.isArray(c.customers) && c.customers.length > 0) {
+          setCustomers(c.customers);
+          const walkin = c.customers.find((x: Record<string, unknown>) => x.is_walkin);
+          setSelectedCustomerId((prev) => prev || String((walkin || c.customers[0]).id));
+        }
+        if (Array.isArray(c.bankAccounts)) {
+          setBanks(c.bankAccounts);
+          if (c.bankAccounts[0]) setSelectedBankId((prev) => prev || String(c.bankAccounts[0].id));
+        }
+        if (Array.isArray(c.upiAccounts)) {
+          setUpis(c.upiAccounts);
+          if (c.upiAccounts[0]) setSelectedUpiId((prev) => prev || String(c.upiAccounts[0].id));
+        }
+      } catch {
+        // ignore corrupt cache
       }
-      setBanks(payD.bankAccounts || []);
-      setUpis(payD.upiAccounts || []);
-      if (payD.bankAccounts?.[0]) setSelectedBankId(String(payD.bankAccounts[0].id));
-      if (payD.upiAccounts?.[0]) setSelectedUpiId(String(payD.upiAccounts[0].id));
-      setHeldBills(hD.heldBills || []);
+    };
+
+    // Hydrate instantly so POS works offline with zero blank screen
+    hydrateFromCache();
+
+    const load = async () => {
+      if (!navigator.onLine || user?.id === 'offline-counter') return;
+      const results = await Promise.allSettled([
+        fetch('/api/products').then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/services').then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/customers').then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/payments').then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/pos/hold').then((r) => (r.ok ? r.json() : null)),
+      ]);
+      const pD = results[0].status === 'fulfilled' ? results[0].value : null;
+      const sD = results[1].status === 'fulfilled' ? results[1].value : null;
+      const cD = results[2].status === 'fulfilled' ? results[2].value : null;
+      const payD = results[3].status === 'fulfilled' ? results[3].value : null;
+      const hD = results[4].status === 'fulfilled' ? results[4].value : null;
+
+      if (pD?.products) setProducts(pD.products);
+      if (sD?.services) setServices(sD.services);
+      if (cD?.customers) {
+        const custs = cD.customers;
+        setCustomers(custs);
+        if (custs.length > 0 && !selectedCustomerId) {
+          const walkin = custs.find((c: Record<string, unknown>) => c.is_walkin);
+          setSelectedCustomerId(String((walkin || custs[0]).id));
+        }
+      }
+      if (payD) {
+        setBanks(payD.bankAccounts || []);
+        setUpis(payD.upiAccounts || []);
+        if (payD.bankAccounts?.[0]) setSelectedBankId(String(payD.bankAccounts[0].id));
+        if (payD.upiAccounts?.[0]) setSelectedUpiId(String(payD.upiAccounts[0].id));
+      }
+      if (hD?.heldBills) setHeldBills(hD.heldBills);
+
+      // Save fresh snapshot locally for 100% offline POS billing
+      if (pD?.products || sD?.services || cD?.customers) {
+        try {
+          const prevRaw = window.localStorage.getItem(CATALOG_KEY);
+          const prev = prevRaw ? JSON.parse(prevRaw) : {};
+          window.localStorage.setItem(
+            CATALOG_KEY,
+            JSON.stringify({
+              products: pD?.products || prev.products || [],
+              services: sD?.services || prev.services || [],
+              customers: cD?.customers || prev.customers || [],
+              bankAccounts: payD?.bankAccounts || prev.bankAccounts || [],
+              upiAccounts: payD?.upiAccounts || prev.upiAccounts || [],
+              savedAt: new Date().toISOString(),
+            })
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+      }
     };
     load();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [user?.id]);
 
   const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
 
@@ -458,7 +518,7 @@ export default function PosBillingPage() {
 
     setSubmitting(true);
     try {
-      if (!navigator.onLine) {
+      if (!navigator.onLine || user?.id === 'offline-counter') {
         queueOffline();
         return;
       }

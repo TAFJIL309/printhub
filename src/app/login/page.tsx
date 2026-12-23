@@ -23,6 +23,8 @@ import { useApp } from '@/components/providers/AppProvider';
 import { createSupabaseBrowserClient } from '@/lib/supabase/client';
 import {
   readOfflineVerifierLocal,
+  saveOfflineCounterMeta,
+  saveOfflineVerifierLocal,
   verifyOfflineLogin,
   type OfflineLoginVerifier,
 } from '@/lib/offline-auth';
@@ -160,40 +162,85 @@ function LoginContent() {
   const handleOfflineLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (!offlineVerifier) {
-      setError('Offline Login ID & Password abhi is device par set nahi hai. Internet ON karke Owner → Permissions me set karein.');
-      return;
-    }
     const now = Date.now();
     if (offlineLockUntil > now) {
       const secs = Math.ceil((offlineLockUntil - now) / 1000);
       setError(`Bahut zyada galat attempts. ${secs} second baad dubara try karein.`);
       return;
     }
+
     setOfflineLoading(true);
     try {
-      const ok = await verifyOfflineLogin(offlineId, offlinePass, offlineVerifier);
-      if (!ok) {
-        const nextFails = offlineFails + 1;
-        setOfflineFails(nextFails);
-        if (nextFails >= 5) {
-          setOfflineLockUntil(Date.now() + 15000);
+      // 1. If encrypted verifier is already cached locally, verify offline in ~50ms
+      if (offlineVerifier) {
+        const ok = await verifyOfflineLogin(offlineId, offlinePass, offlineVerifier);
+        if (ok) {
           setOfflineFails(0);
-          setError('5 baar galat ID/Password — 15 second wait karein.');
-        } else {
-          setError('Galat Offline Login ID ya Password.');
+          setOfflinePass('');
+          unlockOfflineSession(offlineVerifier.displayId || offlineId.trim());
+          toast({
+            title: `Offline Mode Unlocked (${offlineVerifier.displayId})`,
+            description: 'Bills local save honge aur internet aate hi auto-sync honge.',
+            tone: 'success',
+          });
+          router.replace('/pos');
+          return;
         }
+        // If online, fall through to server once in case Owner changed password recently
+        if (!navigator.onLine) {
+          const nextFails = offlineFails + 1;
+          setOfflineFails(nextFails);
+          if (nextFails >= 5) {
+            setOfflineLockUntil(Date.now() + 15000);
+            setOfflineFails(0);
+            setError('5 baar galat ID/Password — 15 second wait karein.');
+          } else {
+            setError('Galat Offline Login ID ya Password.');
+          }
+          return;
+        }
+      }
+
+      // 2. No local cache yet (or password changed remotely) -> try server bootstrap if internet works
+      if (navigator.onLine) {
+        const res = await fetch('/api/auth/offline-login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ loginId: offlineId.trim(), password: offlinePass }),
+        });
+        const d = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setError(d.error || 'Galat Offline Login ID ya Password.');
+          return;
+        }
+        if (d.verifier) {
+          saveOfflineVerifierLocal(d.verifier);
+          setOfflineVerifier(d.verifier);
+        }
+        if (d.meta) saveOfflineCounterMeta(d.meta);
+        if (d.catalog) {
+          try {
+            window.localStorage.setItem('ph_offline_pos_catalog_v1', JSON.stringify(d.catalog));
+          } catch {
+            // ignore quota errors
+          }
+        }
+        setOfflineFails(0);
+        setOfflinePass('');
+        unlockOfflineSession(d.verifier?.displayId || offlineId.trim());
+        toast({
+          title: `Counter Ready (${d.verifier?.displayId || offlineId.trim()})`,
+          description: 'Offline ID, Password & catalog is device par save ho gaye! Ab net band hone par bhi chalega.',
+          tone: 'success',
+        });
+        router.replace('/pos');
         return;
       }
-      setOfflineFails(0);
-      setOfflinePass('');
-      unlockOfflineSession(offlineVerifier.displayId || offlineId.trim());
-      toast({
-        title: `Offline Mode Unlocked (${offlineVerifier.displayId})`,
-        description: 'Bills queue me save honge aur internet aate hi auto-sync honge.',
-        tone: 'success',
-      });
-      router.replace('/pos');
+
+      // 3. Truly offline on a brand-new device with zero prior sync
+      setError('Is device par abhi first-time sync pending hai. Sirf 1 baar internet ON karke login karein — uske baad hamesha offline chalega.');
+    } catch {
+      setError('Server reachable nahi hai aur is device par offline login abhi sync nahi hua. 1 baar net ON karke try karein.');
     } finally {
       setOfflineLoading(false);
     }
@@ -421,9 +468,7 @@ function LoginContent() {
                       {isOffline ? 'Offline Mode Detected' : 'Offline Login (ID & Password)'}
                     </div>
                     <p className="text-[11px] text-ink-subtle mt-0.5 leading-relaxed">
-                      {offlineVerifier
-                        ? 'Apni Offline Login ID aur Password daal kar turant POS Billing kholein.'
-                        : 'Is device par Offline Login ID & Password abhi set nahi hai. Owner → Permissions me set karein.'}
+                      Apni Offline Login ID aur Password daalein — POS seedha khulega aur bills internet aate hi auto-sync honge.
                     </p>
                   </div>
                 </div>
@@ -450,55 +495,57 @@ function LoginContent() {
                 </Button>
               )}
 
-              {offlineVerifier ? (
-                <form onSubmit={handleOfflineLoginSubmit} className="space-y-3 pt-1">
-                  <div>
-                    <Label htmlFor="offline-id">Offline Login ID</Label>
-                    <div className="relative">
-                      <Mail className="h-4 w-4 text-ink-subtle absolute left-3.5 top-3" />
-                      <Input
-                        id="offline-id"
-                        type="text"
-                        autoComplete="username"
-                        required
-                        value={offlineId}
-                        onChange={(e) => setOfflineId(e.target.value)}
-                        className="pl-10 h-10 font-mono"
-                        placeholder="Enter Offline Login ID"
-                      />
-                    </div>
+              <form onSubmit={handleOfflineLoginSubmit} className="space-y-3 pt-1">
+                <div>
+                  <Label htmlFor="offline-id">Offline Login ID</Label>
+                  <div className="relative">
+                    <Mail className="h-4 w-4 text-ink-subtle absolute left-3.5 top-3" />
+                    <Input
+                      id="offline-id"
+                      type="text"
+                      autoComplete="username"
+                      required
+                      value={offlineId}
+                      onChange={(e) => setOfflineId(e.target.value)}
+                      className="pl-10 h-10 font-mono"
+                      placeholder="e.g. PRINTHUB"
+                    />
                   </div>
-                  <div>
-                    <Label htmlFor="offline-password">Offline Password</Label>
-                    <div className="relative">
-                      <Lock className="h-4 w-4 text-ink-subtle absolute left-3.5 top-3" />
-                      <Input
-                        id="offline-password"
-                        type={showOfflinePass ? 'text' : 'password'}
-                        autoComplete="current-password"
-                        required
-                        value={offlinePass}
-                        onChange={(e) => setOfflinePass(e.target.value)}
-                        className="pl-10 pr-10 h-10"
-                        placeholder="Enter Offline Password"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowOfflinePass((s) => !s)}
-                        aria-label={showOfflinePass ? 'Hide password' : 'Show password'}
-                        className="absolute right-3 top-2.5 text-ink-subtle hover:text-ink"
-                      >
-                        {showOfflinePass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
+                </div>
+                <div>
+                  <Label htmlFor="offline-password">Offline Password</Label>
+                  <div className="relative">
+                    <Lock className="h-4 w-4 text-ink-subtle absolute left-3.5 top-3" />
+                    <Input
+                      id="offline-password"
+                      type={showOfflinePass ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      required
+                      value={offlinePass}
+                      onChange={(e) => setOfflinePass(e.target.value)}
+                      className="pl-10 pr-10 h-10"
+                      placeholder="Enter Offline Password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowOfflinePass((s) => !s)}
+                      aria-label={showOfflinePass ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-2.5 text-ink-subtle hover:text-ink"
+                    >
+                      {showOfflinePass ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
                   </div>
-                  <Button type="submit" size="lg" className="w-full font-bold" disabled={offlineLoading}>
-                    {offlineLoading ? 'Checking...' : 'Offline Login → Open POS'} <ArrowRight className="h-4 w-4" />
-                  </Button>
-                </form>
-              ) : (
-                <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
-                  Internet wapas aane par Google se login karke <strong>Permissions → Offline Counter Login</strong> me apna ID &amp; Password create kar lein.
+                </div>
+                <Button type="submit" size="lg" className="w-full font-bold" disabled={offlineLoading}>
+                  {offlineLoading ? 'Checking...' : 'Login → Open POS Billing'} <ArrowRight className="h-4 w-4" />
+                </Button>
+              </form>
+
+              {!offlineVerifier && (
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-3 py-2 text-[10.5px] text-amber-800 dark:text-amber-200 leading-relaxed">
+                  {isOffline
+                    ? 'Pehli baar is device par sync ke liye 1 baar internet ON karke upar ID & Password se login kar lein.'
+                    : 'Login karte hi ye device offline ke liye ready ho jayega (ID & Password Permissions me badal sakte hain).'}
                 </div>
               )}
 
