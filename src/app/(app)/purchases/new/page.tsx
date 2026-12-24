@@ -37,7 +37,6 @@ export default function NewPurchasePage() {
   const [items, setItems] = useState<PurchaseRow[]>([]);
   const [scanning, setScanning] = useState<string>('');
   const [scanSummary, setScanSummary] = useState<string>('');
-  const [billFileUrl, setBillFileUrl] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -134,27 +133,13 @@ export default function NewPurchasePage() {
     return chunks.join('\n').trim();
   };
 
-  const uploadBillCopy = async (file: File) => {
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const r = await fetch('/api/purchases/bill-file', { method: 'POST', body: fd });
-      const d = await r.json().catch(() => ({}));
-      if (r.ok && d.url) setBillFileUrl(d.url);
-    } catch {
-      // non-fatal
-    }
-  };
-
   const handleScanPdf = async (file: File) => {
-    setScanning('Uploading bill copy & scanning PDF bill...');
+    setScanning('Scanning PDF bill in memory (0 MB cloud upload)...');
     try {
-      const billPromise = uploadBillCopy(file);
       const fd = new FormData();
       fd.append('file', file);
       const res = await fetch('/api/products/extract-pdf', { method: 'POST', body: fd });
       const d = await res.json();
-      await billPromise;
       if (!res.ok) return toast({ title: d.error || 'Could not read PDF', tone: 'error' });
 
       let fullText = String(d.rawText || '');
@@ -225,11 +210,9 @@ export default function NewPurchasePage() {
   };
 
   const handleScanPhoto = async (file: File) => {
-    setScanning('Uploading bill copy & running deep OCR...');
+    setScanning('Scanning bill photo locally in browser (0 MB cloud upload)...');
     try {
-      const billPromise = uploadBillCopy(file);
       const text = await runPurchaseOcr([file], `Photo (${file.name})`);
-      await billPromise;
       const parsed = parsePurchaseBillFromText(text);
       applyParsedBill(parsed, `Photo (${file.name})`);
     } catch {
@@ -262,7 +245,7 @@ export default function NewPurchasePage() {
           paidRupees,
           paymentMode,
           status: 'received',
-          billFileUrl: billFileUrl || null,
+          billFileUrl: null,
           items: items.map((x) => ({ ...x, discountRupees: 0 })),
         }),
       });
@@ -294,7 +277,7 @@ export default function NewPurchasePage() {
               <Sparkles className="h-4 w-4 text-electric-blue" /> Smart Bill Scanner (Auto Supplier + Items + Inventory)
             </h3>
             <p className="text-[11px] text-ink-subtle mt-0.5">
-              Bill PDF, Excel/CSV ya Camera Photo upload karein — supplier name, mobile, GSTIN, invoice # aur saare items automatically fill ho jayenge.
+              Bill PDF, Excel/CSV ya Camera Photo sirf scan hota hai (0 MB cloud file upload) — supplier name, mobile, GSTIN, invoice # aur saare items automatically fill hokar text data ke roop me save honge.
             </p>
           </div>
           {scanning && (

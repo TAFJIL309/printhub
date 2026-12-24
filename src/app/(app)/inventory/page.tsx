@@ -264,7 +264,7 @@ export default function InventoryPage() {
             </div>
             <p className="text-xs text-ink-muted leading-relaxed">
               <strong className="text-ink">{confirmDelete.name}</strong> ({confirmDelete.sku}, current stock: <strong>{confirmDelete.qty}</strong>) ko{' '}
-              <strong>Products</strong> aur <strong>Inventory</strong> dono jagah se delete kar diya jayega.
+              <strong>Products</strong> aur <strong>Inventory</strong> database se permanently delete kar diya jayega. Purane bills me item ka naam aur rate safe rahega.
             </p>
             <div className="flex justify-end gap-2 pt-1">
               <Button variant="outline" size="sm" onClick={() => setConfirmDelete(null)} disabled={deleting}>

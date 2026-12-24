@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   Camera,
   CheckCircle2,
-  Eye,
   FileSpreadsheet,
   FileText,
   Plus,
@@ -53,12 +52,8 @@ export default function PhotoPdfImportPage() {
   const [rawText, setRawText] = useState('');
   const [previewUrl, setPreviewUrl] = useState('');
   const [scannedPdfPages, setScannedPdfPages] = useState<string[]>([]);
-  const [uploadedPhotoUrl, setUploadedPhotoUrl] = useState<string | null>(null);
-  const [billFileUrl, setBillFileUrl] = useState<string | null>(null);
-  const [billFileName, setBillFileName] = useState('');
   const [rows, setRows] = useState<ExtractedProductRow[]>([]);
   const [notice, setNotice] = useState('');
-  const [attachPhoto, setAttachPhoto] = useState(false);
 
   // Default: Review mode (user can toggle Instant Auto-Save ON anytime!)
   const [instantAutoSave, setInstantAutoSave] = useState(false);
@@ -77,7 +72,6 @@ export default function PhotoPdfImportPage() {
     supplierName?: string;
     purchaseDate?: string;
     totalRupees?: number;
-    billFileUrl?: string | null;
     imported: number;
     updated: number;
     items: ExtractedProductRow[];
@@ -143,23 +137,6 @@ export default function PhotoPdfImportPage() {
     .map((r, idx) => (findExistingMatch(r) ? idx : -1))
     .filter((i) => i >= 0);
 
-  const uploadOriginalBillCopy = async (file: File): Promise<string | null> => {
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const res = await fetch('/api/purchases/bill-file', { method: 'POST', body: fd });
-      const d = await res.json().catch(() => ({}));
-      if (res.ok && d.url) {
-        setBillFileUrl(d.url);
-        setBillFileName(d.fileName || file.name);
-        return d.url;
-      }
-    } catch {
-      // non-fatal — continue OCR/extraction
-    }
-    return null;
-  };
-
   const applySupplierMetaFromText = (
     parsedBill: ReturnType<typeof parsePurchaseBillFromText>
   ): { matchedId: string; supDraft: { name: string; mobile: string; gstin: string; address: string }; invNo: string; invDate: string } => {
@@ -199,7 +176,6 @@ export default function PhotoPdfImportPage() {
       supDraft?: { name: string; mobile: string; gstin: string; address: string };
       invNo?: string;
       invDate?: string;
-      billUrl?: string | null;
       allowFallbackSupplier?: boolean;
     }
   ): Promise<boolean> => {
@@ -227,7 +203,6 @@ export default function PhotoPdfImportPage() {
     const effectiveBranch = branchId || branches[0]?.id || user?.defaultBranchId || '';
     const finalInvNo = (opts?.invNo ?? invoiceNumber).trim() || `PUR-${Date.now().toString().slice(-5)}`;
     const finalDate = (opts?.invDate ?? purchaseDate) || todayISOIST();
-    const finalBillUrl = opts?.billUrl !== undefined ? opts.billUrl : billFileUrl;
     const totalRupees = cleanRows.reduce((s, r) => s + r.qty * r.purchasePrice * (1 + (r.gstRate || 0) / 100), 0);
 
     const res = await fetch('/api/purchases', {
@@ -242,8 +217,8 @@ export default function PhotoPdfImportPage() {
         paidRupees: Math.min(totalRupees, Math.max(0, paidRupees)),
         paymentMode: paidRupees > 0 && paymentMode === 'credit' ? 'cash' : paymentMode,
         status: 'received',
-        billFileUrl: finalBillUrl || null,
-        notes: `Imported via Smart Bill Upload (${tab.toUpperCase()})`,
+        billFileUrl: null,
+        notes: `Imported via Smart Bill Upload (${tab.toUpperCase()} — text only, no cloud file)`,
         items: cleanRows.map((r) => ({
           itemType: 'product',
           itemId: '',
@@ -275,7 +250,6 @@ export default function PhotoPdfImportPage() {
       supplierName: supDisplay,
       purchaseDate: finalDate,
       totalRupees,
-      billFileUrl: finalBillUrl,
       imported: Number(d.autoCreatedProducts || 0),
       updated: Math.max(0, cleanRows.length - Number(d.autoCreatedProducts || 0)),
       items: cleanRows,
@@ -287,8 +261,8 @@ export default function PhotoPdfImportPage() {
     setPaymentMode('credit');
     loadCatalog();
     toast({
-      title: 'Purchase, Bill Copy & Inventory Saved!',
-      description: `Bill ${finalInvNo} · ${supDisplay} · ${cleanRows.length} item(s) updated in stock.`,
+      title: 'Purchase & Inventory Saved!',
+      description: `Bill ${finalInvNo} · ${supDisplay} · ${cleanRows.length} item(s) updated in stock (no file uploaded to cloud).`,
       tone: 'success',
     });
     return true;
@@ -304,7 +278,7 @@ export default function PhotoPdfImportPage() {
       body: JSON.stringify({
         branchId: effectiveBranch,
         source: sourceLabel,
-        imageUrl: attachPhoto ? uploadedPhotoUrl : null,
+        imageUrl: null,
         rows: cleanRows.map((r) => ({
           sku: r.sku,
           name: r.name,
@@ -387,22 +361,18 @@ export default function PhotoPdfImportPage() {
     return { text, parsedBill: parsePurchaseBillFromText(text) };
   };
 
-  const finishExtractedBill = async (
-    billData: ReturnType<typeof parsePurchaseBillFromText>,
-    uploadedBillUrl: string | null
-  ) => {
+  const finishExtractedBill = async (billData: ReturnType<typeof parsePurchaseBillFromText>) => {
     const meta = applySupplierMetaFromText(billData);
     setRows(billData.items);
     setRowActions({});
 
     if (instantAutoSave && billData.items.length > 0) {
-      setProgressMsg('Auto-saving Purchase, Bill Copy & Inventory...');
+      setProgressMsg('Auto-saving Purchase & Inventory (text only)...');
       const ok = await savePurchaseAndInventory(billData.items, {
         matchedSupplierId: meta.matchedId,
         supDraft: meta.supDraft,
         invNo: meta.invNo,
         invDate: meta.invDate,
-        billUrl: uploadedBillUrl,
         allowFallbackSupplier: true,
       });
       if (!ok) setRows(billData.items);
@@ -423,34 +393,25 @@ export default function PhotoPdfImportPage() {
     setLastSaved(null);
     setScannedPdfPages([]);
     setBusy(true);
-    setProgressMsg('Uploading original bill copy & optimizing photo...');
+    setProgressMsg('Reading photo locally in browser (0 MB cloud upload)...');
     try {
-      const [savedBillUrl, opt] = await Promise.all([
-        uploadOriginalBillCopy(file),
-        optimizeImageForUpload(file, 2000, 0.92),
-      ]);
+      const opt = await optimizeImageForUpload(file, 2000, 0.92);
       setPreviewUrl(opt.dataUrl);
-
-      const fd = new FormData();
-      fd.append('file', opt.blob, 'scan.webp');
-      const upRes = await fetch('/api/products/media', { method: 'POST', body: fd });
-      const upD = await upRes.json().catch(() => ({}));
-      if (upRes.ok && upD.url) setUploadedPhotoUrl(upD.url);
 
       try {
         const { text, parsedBill } = await runDeepOcrOnImages([file], 'Photo OCR');
         setRawText(text);
         if (parsedBill.items.length > 0) {
-          await finishExtractedBill(parsedBill, savedBillUrl);
+          await finishExtractedBill(parsedBill);
         } else {
           applySupplierMetaFromText(parsedBill);
           setNotice(
-            'Bill copy save ho gayi hai, par item rows clear detect nahi hui. Neeche text me "Item Name Price" ya "Name | Qty | Purchase | Selling | Unit" likh kar "Parse Text to Rows" dabayein.'
+            'Photo browser me read hua (cloud par koi file upload nahi hui), par item rows clear detect nahi hui. Neeche text me "Item Name Price" ya "Name | Qty | Purchase | Selling | Unit" likh kar "Parse Text to Rows" dabayein.'
           );
         }
       } catch {
         setNotice(
-          'Live OCR load nahi hua (internet check karein). Bill copy attached hai — neeche rows likh kar Parse dabayein!'
+          'Live OCR load nahi hua (internet check karein). Cloud par koi file upload nahi hui — neeche rows likh kar Parse dabayein!'
         );
       }
     } catch (err) {
@@ -469,9 +430,8 @@ export default function PhotoPdfImportPage() {
     setLastSaved(null);
     setScannedPdfPages([]);
     setBusy(true);
-    setProgressMsg('Saving original PDF bill copy & reading pages...');
+    setProgressMsg('Scanning PDF locally in browser (0 MB cloud upload)...');
     try {
-      const billUploadPromise = uploadOriginalBillCopy(file);
       let clientRawText = '';
       let clientTotalPages = 1;
       let clientScanned = true;
@@ -489,7 +449,7 @@ export default function PhotoPdfImportPage() {
           if (!clientScanned) textBill = parsePurchaseBillFromText(clientRawText);
         }
       } catch {
-        setProgressMsg('Reading PDF on server...');
+        setProgressMsg('Reading PDF text in memory...');
         const fd = new FormData();
         fd.append('file', file);
         const res = await fetch('/api/products/extract-pdf', { method: 'POST', body: fd });
@@ -506,18 +466,16 @@ export default function PhotoPdfImportPage() {
             const merged = [clientRawText, text].filter(Boolean).join('\n').trim();
             setRawText(merged);
             const mergedBill = parsePurchaseBillFromText(merged);
-            const savedBillUrl = await billUploadPromise;
             if (mergedBill.items.length > 0) {
-              await finishExtractedBill(mergedBill, savedBillUrl);
+              await finishExtractedBill(mergedBill);
               return;
             }
           }
         }
       }
 
-      const savedBillUrl = await billUploadPromise;
       if (textBill && textBill.items.length > 0 && !clientScanned) {
-        await finishExtractedBill(textBill, savedBillUrl);
+        await finishExtractedBill(textBill);
         return;
       }
 
@@ -536,11 +494,11 @@ export default function PhotoPdfImportPage() {
           setRawText(merged);
           const finalBill = parsePurchaseBillFromText(merged);
           if (finalBill.items.length > 0) {
-            await finishExtractedBill(finalBill, savedBillUrl);
+            await finishExtractedBill(finalBill);
           } else {
             applySupplierMetaFromText(finalBill);
             setNotice(
-              `PDF "${file.name}" (${rendered.length} page) read ho gaya aur bill copy attach hai, par item rows clear match nahi hui. Neeche text fix karke "Parse Text to Rows" dabayein.`
+              `PDF "${file.name}" (${rendered.length} page) browser me read ho gaya (cloud me file save nahi hui), par item rows clear match nahi hui. Neeche text fix karke "Parse Text to Rows" dabayein.`
             );
           }
           return;
@@ -605,7 +563,7 @@ export default function PhotoPdfImportPage() {
         invoiceDate: '',
         items: mapped,
       };
-      await finishExtractedBill(billData, null);
+      await finishExtractedBill(billData);
     } finally {
       setBusy(false);
       setProgressMsg('');
@@ -636,7 +594,7 @@ export default function PhotoPdfImportPage() {
     <div className="space-y-5 pb-24">
       <PageHeader
         title="Smart Bill Upload (Purchase + Inventory)"
-        subtitle="1 Upload -> Auto Supplier, Date, Original Bill Copy, Purchase History entry & Inventory stock update!"
+        subtitle="Browser me scan (0 MB cloud storage) -> Auto Supplier, Date, Purchase History & Stock update!"
         actions={
           <>
             <Link href="/purchases"><Button variant="outline" size="sm">Purchase History</Button></Link>
@@ -657,7 +615,7 @@ export default function PhotoPdfImportPage() {
         <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-electric-blue bg-blue-500/10 dark:bg-blue-500/15">
           <div>
             <div className="text-xs font-bold text-electric-blue dark:text-blue-300">2. Smart Bill Upload (PDF / Photo)</div>
-            <div className="text-[11px] text-ink-subtle">Supplier + Date + Bill Copy + Purchase + Stock</div>
+            <div className="text-[11px] text-ink-subtle">Supplier + Date + Purchase + Stock (No Cloud File)</div>
           </div>
           <Badge tone="blue">Active</Badge>
         </div>
@@ -691,7 +649,7 @@ export default function PhotoPdfImportPage() {
         <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
           <div className="text-xs text-ink-muted flex-1 space-y-1.5">
             <div>
-              Shop: <strong className="text-ink">PRINT HUB – Barhi</strong> · Original bill PDF/photo private cloud me safe save hota hai.
+              Shop: <strong className="text-ink">PRINT HUB – Barhi</strong> · Bill sirf browser me scan hota hai — cloud storage me koi PDF/photo upload nahi hoti (sirf clean text data DB me save hota hai).
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-semibold text-ink-subtle">Mode:</span>
@@ -715,16 +673,6 @@ export default function PhotoPdfImportPage() {
                   Instant Auto-Save
                 </button>
               </div>
-              {billFileUrl && (
-                <a
-                  href={billFileUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold hover:underline"
-                >
-                  <Eye className="h-3 w-3" /> Bill Copy Attached ({billFileName || 'View'})
-                </a>
-              )}
             </div>
           </div>
 
@@ -762,11 +710,6 @@ export default function PhotoPdfImportPage() {
                 )}
               </div>
               <div className="flex flex-wrap gap-2">
-                {lastSaved.billFileUrl && (
-                  <a href={lastSaved.billFileUrl} target="_blank" rel="noreferrer">
-                    <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> View Bill Copy</Button>
-                  </a>
-                )}
                 <Link href="/purchases"><Button size="sm" variant="outline">Purchase History</Button></Link>
                 <Link href="/inventory"><Button size="sm" variant="emerald">View Inventory</Button></Link>
               </div>
@@ -822,12 +765,9 @@ export default function PhotoPdfImportPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {previewUrl && tab === 'photo' && (
             <div className="lg:col-span-4 space-y-2">
-              <Label>Scanned Photo Preview</Label>
+              <Label>Scanned Photo Preview (Local Only)</Label>
               <img src={previewUrl} alt="Uploaded supplier bill preview" className="w-full max-h-64 object-contain rounded-xl border border-surface-border bg-white" />
-              <label className="flex items-center gap-2 text-xs text-ink-muted cursor-pointer">
-                <input type="checkbox" checked={attachPhoto} onChange={(e) => setAttachPhoto(e.target.checked)} className="accent-electric-blue" />
-                Also attach photo to Inventory-Only products
-              </label>
+              <p className="text-[11px] text-ink-subtle">Sirf preview ke liye — cloud storage me upload nahi hua.</p>
             </div>
           )}
           {scannedPdfPages.length > 0 && tab === 'pdf' && (
@@ -878,13 +818,8 @@ export default function PhotoPdfImportPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="font-display font-bold text-sm text-ink">Supplier, Bill Date &amp; Payment Details</h3>
-                <p className="text-[11px] text-ink-subtle">Ye details Purchase History aur Supplier Ledger me bill copy ke saath save hongi.</p>
+                <p className="text-[11px] text-ink-subtle">Ye details Purchase History aur Supplier Ledger me text data ke roop me save hongi (0 MB cloud file upload).</p>
               </div>
-              {billFileUrl && (
-                <a href={billFileUrl} target="_blank" rel="noreferrer">
-                  <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> Preview Bill Copy</Button>
-                </a>
-              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1191,7 +1126,7 @@ export default function PhotoPdfImportPage() {
                 }
               }}
             >
-              <CheckCircle2 className="h-5 w-5" /> {busy ? 'Saving...' : `Save Purchase + Bill Copy + Update Inventory (${activeRows.length})`}
+              <CheckCircle2 className="h-5 w-5" /> {busy ? 'Saving...' : `Save Purchase & Update Inventory (${activeRows.length})`}
             </Button>
             <Button
               variant="outline"

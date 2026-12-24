@@ -4,6 +4,7 @@ import { requireAuth, requirePermission } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { toPaise } from '@/lib/format';
 import { logAudit } from '@/lib/db/transactions';
+import { getErrorMessage } from '@/lib/http';
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireAuth();
@@ -174,10 +175,70 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
 export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requirePermission('manage_inventory');
   if (auth.error) return auth.error;
-  const { id } = await context.params;
-  const db = getAsyncDb(auth.user.workspaceMode);
-  await db
-    .prepare("UPDATE products SET deleted_at = datetime('now'), is_active = 0 WHERE id = ? AND business_id = ?")
-    .run(id, auth.user.businessId);
-  return NextResponse.json({ ok: true });
+  try {
+    const { id } = await context.params;
+    const db = getAsyncDb(auth.user.workspaceMode);
+    const existing = await db
+      .prepare('SELECT id, name, sku FROM products WHERE id = ? AND business_id = ? LIMIT 1')
+      .get<{ id: string; name: string; sku: string }>(id, auth.user.businessId);
+    if (!existing) return NextResponse.json({ error: 'Product not found' }, { status: 404 });
+
+    let pastBillCount = 0;
+    await db.transaction(async () => {
+      const [saleRef, purchaseRef, quoteRef] = await Promise.all([
+        db
+          .prepare(
+            `SELECT COUNT(*) AS c FROM sale_items si
+             JOIN sales s ON s.id = si.sale_id
+             WHERE s.business_id = ? AND si.item_type = 'product' AND si.item_id = ?`
+          )
+          .get<{ c: number }>(auth.user.businessId, id),
+        db
+          .prepare(
+            `SELECT COUNT(*) AS c FROM purchase_items pi
+             JOIN purchases p ON p.id = pi.purchase_id
+             WHERE p.business_id = ? AND pi.item_type = 'product' AND pi.item_id = ?`
+          )
+          .get<{ c: number }>(auth.user.businessId, id),
+        db
+          .prepare(
+            `SELECT COUNT(*) AS c FROM quotation_items qi
+             JOIN quotations q ON q.id = qi.quotation_id
+             WHERE q.business_id = ? AND qi.item_type = 'product' AND qi.item_id = ?`
+          )
+          .get<{ c: number }>(auth.user.businessId, id),
+      ]);
+      pastBillCount = Number(saleRef?.c || 0) + Number(purchaseRef?.c || 0) + Number(quoteRef?.c || 0);
+
+      await db
+        .prepare("DELETE FROM inventory WHERE business_id = ? AND item_type = 'product' AND item_id = ?")
+        .run(auth.user.businessId, id);
+
+      if (pastBillCount === 0) {
+        await db
+          .prepare("DELETE FROM stock_movements WHERE business_id = ? AND item_type = 'product' AND item_id = ?")
+          .run(auth.user.businessId, id);
+        await db
+          .prepare("DELETE FROM stock_adjustments WHERE business_id = ? AND item_type = 'product' AND item_id = ?")
+          .run(auth.user.businessId, id);
+      }
+
+      await db
+        .prepare('DELETE FROM products WHERE id = ? AND business_id = ?')
+        .run(id, auth.user.businessId);
+
+      await logAudit(db, {
+        businessId: auth.user.businessId,
+        userId: auth.user.userId,
+        userName: auth.user.name,
+        action: 'DELETE_PRODUCT',
+        entityType: 'product',
+        entityId: id,
+        details: { name: existing.name, sku: existing.sku, mode: 'hard_delete', pastBillCount },
+      });
+    });
+    return NextResponse.json({ ok: true, mode: 'hard_delete', pastBillCount });
+  } catch (err) {
+    return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
+  }
 }

@@ -4,6 +4,7 @@ import { requirePermission } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { customerSchema } from '@/lib/validation';
 import { toPaise } from '@/lib/format';
+import { logAudit } from '@/lib/db/transactions';
 import { getErrorMessage } from '@/lib/http';
 
 export async function GET(req: Request) {
@@ -137,16 +138,53 @@ export async function DELETE(req: Request) {
     if (!id) return NextResponse.json({ error: 'Customer ID required' }, { status: 400 });
     const db = getAsyncDb(auth.user.workspaceMode);
     const cust = await db
-      .prepare('SELECT id, is_walkin, name FROM customers WHERE id = ? AND business_id = ? AND deleted_at IS NULL LIMIT 1')
+      .prepare('SELECT id, is_walkin, name FROM customers WHERE id = ? AND business_id = ? LIMIT 1')
       .get<{ id: string; is_walkin: number | boolean; name: string }>(id, auth.user.businessId);
     if (!cust) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
     if (Boolean(cust.is_walkin)) {
       return NextResponse.json({ error: 'Default Walk-in Customer delete nahi kar sakte.' }, { status: 400 });
     }
-    await db
-      .prepare("UPDATE customers SET deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND business_id = ?")
-      .run(id, auth.user.businessId);
-    return NextResponse.json({ ok: true });
+
+    const [salesRef, ordersRef, quotesRef, returnsRef] = await Promise.all([
+      db.prepare('SELECT COUNT(*) AS c FROM sales WHERE business_id = ? AND customer_id = ?').get<{ c: number }>(auth.user.businessId, id),
+      db.prepare('SELECT COUNT(*) AS c FROM print_orders WHERE business_id = ? AND customer_id = ?').get<{ c: number }>(auth.user.businessId, id),
+      db.prepare('SELECT COUNT(*) AS c FROM quotations WHERE business_id = ? AND customer_id = ?').get<{ c: number }>(auth.user.businessId, id),
+      db.prepare('SELECT COUNT(*) AS c FROM sales_returns WHERE business_id = ? AND customer_id = ?').get<{ c: number }>(auth.user.businessId, id),
+    ]);
+    const salesCount = Number(salesRef?.c || 0);
+    const ordersCount = Number(ordersRef?.c || 0);
+    const quotesCount = Number(quotesRef?.c || 0);
+    const returnsCount = Number(returnsRef?.c || 0);
+    const totalRefs = salesCount + ordersCount + quotesCount + returnsCount;
+
+    if (totalRefs > 0) {
+      const parts: string[] = [];
+      if (salesCount > 0) parts.push(`${salesCount} bill`);
+      if (ordersCount > 0) parts.push(`${ordersCount} print order`);
+      if (quotesCount > 0) parts.push(`${quotesCount} quotation`);
+      if (returnsCount > 0) parts.push(`${returnsCount} return`);
+      return NextResponse.json(
+        {
+          error: `Is customer ke ${parts.join(', ')} hain, isliye delete nahi kar sakte.`,
+          refs: { sales: salesCount, printOrders: ordersCount, quotations: quotesCount, returns: returnsCount },
+        },
+        { status: 409 }
+      );
+    }
+
+    await db.transaction(async () => {
+      await db.prepare('DELETE FROM customers WHERE id = ? AND business_id = ?').run(id, auth.user.businessId);
+      await logAudit(db, {
+        businessId: auth.user.businessId,
+        userId: auth.user.userId,
+        userName: auth.user.name,
+        action: 'DELETE_CUSTOMER',
+        entityType: 'customer',
+        entityId: id,
+        details: { name: cust.name, mode: 'hard_delete' },
+      });
+    });
+    return NextResponse.json({ ok: true, mode: 'hard_delete' });
   } catch (err) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
   }

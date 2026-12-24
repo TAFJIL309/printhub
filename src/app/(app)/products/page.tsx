@@ -310,7 +310,7 @@ export default function ProductsPage() {
 
       <Modal open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Delete Product?">
         <div className="space-y-4">
-          <p className="text-sm text-ink-subtle">Remove <strong>{String(deleteTarget?.name || '')}</strong> from active catalog? Past bills remain safe.</p>
+          <p className="text-sm text-ink-subtle"><strong>{String(deleteTarget?.name || '')}</strong> ko Products aur Inventory database se permanently delete kar diya jayega. Purane bills me naam aur price safe rahenge.</p>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setDeleteTarget(null)}>Cancel</Button>
             <Button variant="danger" onClick={handleDelete}>Yes, Delete</Button>

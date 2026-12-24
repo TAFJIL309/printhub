@@ -169,7 +169,7 @@ export default function SuppliersPage() {
 
       <Modal open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Delete Supplier?">
         <div className="space-y-4">
-          <p className="text-sm text-ink-subtle">Remove <strong>{String(deleteTarget?.name || '')}</strong> from suppliers? Old purchase history remains safe.</p>
+          <p className="text-sm text-ink-subtle"><strong>{String(deleteTarget?.name || '')}</strong> ko database se permanently delete karein? Agar iske koi purane purchase bill/PO hue to system safely delete block kar dega.</p>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setDeleteTarget(null)}>Cancel</Button>
             <Button variant="danger" onClick={handleDelete}>Yes, Delete</Button>

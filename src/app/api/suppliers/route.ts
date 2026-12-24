@@ -4,6 +4,7 @@ import { requireAuth, requirePermission } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { supplierSchema } from '@/lib/validation';
 import { toPaise } from '@/lib/format';
+import { logAudit } from '@/lib/db/transactions';
 import { getErrorMessage } from '@/lib/http';
 
 export async function GET(req: Request) {
@@ -106,10 +107,48 @@ export async function DELETE(req: Request) {
     const id = new URL(req.url).searchParams.get('id');
     if (!id) return NextResponse.json({ error: 'Supplier ID required' }, { status: 400 });
     const db = getAsyncDb(auth.user.workspaceMode);
-    await db
-      .prepare("UPDATE suppliers SET deleted_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND business_id = ?")
-      .run(id, auth.user.businessId);
-    return NextResponse.json({ ok: true });
+    const sup = await db
+      .prepare('SELECT id, name FROM suppliers WHERE id = ? AND business_id = ? LIMIT 1')
+      .get<{ id: string; name: string }>(id, auth.user.businessId);
+    if (!sup) return NextResponse.json({ error: 'Supplier not found' }, { status: 404 });
+
+    const [purchRef, poRef, retRef] = await Promise.all([
+      db.prepare('SELECT COUNT(*) AS c FROM purchases WHERE business_id = ? AND supplier_id = ?').get<{ c: number }>(auth.user.businessId, id),
+      db.prepare('SELECT COUNT(*) AS c FROM purchase_orders WHERE business_id = ? AND supplier_id = ?').get<{ c: number }>(auth.user.businessId, id),
+      db.prepare('SELECT COUNT(*) AS c FROM purchase_returns WHERE business_id = ? AND supplier_id = ?').get<{ c: number }>(auth.user.businessId, id),
+    ]);
+    const purchCount = Number(purchRef?.c || 0);
+    const poCount = Number(poRef?.c || 0);
+    const retCount = Number(retRef?.c || 0);
+    const totalRefs = purchCount + poCount + retCount;
+
+    if (totalRefs > 0) {
+      const parts: string[] = [];
+      if (purchCount > 0) parts.push(`${purchCount} purchase bill`);
+      if (poCount > 0) parts.push(`${poCount} purchase order`);
+      if (retCount > 0) parts.push(`${retCount} return`);
+      return NextResponse.json(
+        {
+          error: `Is supplier ke ${parts.join(', ')} hain, isliye delete nahi kar sakte.`,
+          refs: { purchases: purchCount, purchaseOrders: poCount, returns: retCount },
+        },
+        { status: 409 }
+      );
+    }
+
+    await db.transaction(async () => {
+      await db.prepare('DELETE FROM suppliers WHERE id = ? AND business_id = ?').run(id, auth.user.businessId);
+      await logAudit(db, {
+        businessId: auth.user.businessId,
+        userId: auth.user.userId,
+        userName: auth.user.name,
+        action: 'DELETE_SUPPLIER',
+        entityType: 'supplier',
+        entityId: id,
+        details: { name: sup.name, mode: 'hard_delete' },
+      });
+    });
+    return NextResponse.json({ ok: true, mode: 'hard_delete' });
   } catch (err) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
   }
