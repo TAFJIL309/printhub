@@ -59,7 +59,6 @@ export const completeSaleSchema = z.object({
   bankAccountId: z.string().nullable().optional(),
   upiAccountId: z.string().nullable().optional(),
   createPrintJob: z.boolean().default(false),
-  allowNegativeStock: z.boolean().optional(),
   deliveryDate: z.string().optional(),
   items: z.array(saleItemSchema).min(1, 'Add at least one item to the bill'),
   payments: z.array(

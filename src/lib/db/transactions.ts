@@ -68,7 +68,6 @@ export interface CompleteSalePayload {
   bankAccountId?: string | null;
   upiAccountId?: string | null;
   createPrintJob?: boolean;
-  allowNegativeStock?: boolean;
   deliveryDate?: string;
   items: Array<{
     itemType: 'product' | 'service';
@@ -149,7 +148,7 @@ export async function completeSaleAtomic(
           .prepare('SELECT id, qty_on_hand FROM inventory WHERE branch_id = ? AND item_type = ? AND item_id = ?')
           .get<{ id: string; qty_on_hand: number }>(payload.branchId, 'product', item.itemId);
         const available = inv ? Number(inv.qty_on_hand) : 0;
-        if (available < item.qty && !payload.allowNegativeStock) {
+        if (available < item.qty) {
           throw new Error(
             `Insufficient stock for "${item.itemName}". Available: ${available}, requested: ${item.qty}`
           );

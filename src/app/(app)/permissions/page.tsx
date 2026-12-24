@@ -2,10 +2,9 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { KeyRound, Mail, PauseCircle, Pencil, PlayCircle, Plus, ShieldCheck, Trash2, UserPlus, WifiOff } from 'lucide-react';
+import { KeyRound, Mail, PauseCircle, Pencil, PlayCircle, Plus, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
 import { formatDateTimeIST } from '@/lib/format';
-import { createOfflineVerifier, saveOfflineVerifierLocal } from '@/lib/offline-auth';
 import { Badge, Button, Card, Input, Label, Modal, PageHeader, Select } from '@/components/ui/primitives';
 
 interface RoleRow {
@@ -40,7 +39,6 @@ export default function PermissionsPage() {
     permissions?: PermRow[];
     users?: UserRow[];
     masterPasswordSet?: boolean;
-    offlineLogin?: { configured: boolean; loginId: string; updatedAt: string };
   }>({});
   const [addOpen, setAddOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<UserRow | null>(null);
@@ -56,13 +54,6 @@ export default function PermissionsPage() {
   const [mpValue, setMpValue] = useState('');
   const [mpConfirm, setMpConfirm] = useState('');
   const [mpRemoveOpen, setMpRemoveOpen] = useState(false);
-
-  // Offline Counter Login (ID & Password) modal/state
-  const [olOpen, setOlOpen] = useState(false);
-  const [olId, setOlId] = useState('');
-  const [olPassword, setOlPassword] = useState('');
-  const [olConfirm, setOlConfirm] = useState('');
-  const [olRemoveOpen, setOlRemoveOpen] = useState(false);
 
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -133,79 +124,6 @@ export default function PermissionsPage() {
       if (!res.ok) return toast({ title: d.error || 'Failed', tone: 'error' });
       toast({ title: 'Master Password Disabled', tone: 'success' });
       setMpRemoveOpen(false);
-      load();
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const openOfflineLoginModal = () => {
-    setOlId(data.offlineLogin?.loginId || '');
-    setOlPassword('');
-    setOlConfirm('');
-    setOlOpen(true);
-  };
-
-  const handleSaveOfflineLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanId = olId.trim();
-    if (cleanId.length < 3) {
-      return toast({ title: 'Login ID kam se kam 3 characters ki honi chahiye.', tone: 'warning' });
-    }
-    const isAlreadyConfigured = Boolean(data.offlineLogin?.configured);
-    if (!isAlreadyConfigured && olPassword.length < 4) {
-      return toast({ title: 'Offline Password kam se kam 4 characters ka hona chahiye.', tone: 'warning' });
-    }
-    if (olPassword && olPassword.length < 4) {
-      return toast({ title: 'Offline Password kam se kam 4 characters ka hona chahiye.', tone: 'warning' });
-    }
-    if (olPassword && olPassword !== olConfirm) {
-      return toast({ title: 'Dono passwords match nahi kar rahe.', tone: 'error' });
-    }
-
-    setSaving(true);
-    try {
-      const verifier = olPassword ? await createOfflineVerifier(cleanId, olPassword) : undefined;
-      const res = await fetch('/api/admin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'set_offline_login',
-          displayId: cleanId,
-          loginId: cleanId.toLowerCase(),
-          verifier,
-        }),
-      });
-      const d = await res.json();
-      if (!res.ok) return toast({ title: d.error || 'Failed to save Offline Login', tone: 'error' });
-      if (d.verifier) saveOfflineVerifierLocal(d.verifier);
-      toast({
-        title: 'Offline Login Saved!',
-        description: `Login ID: ${cleanId} — internet band hone par bhi client is ID & Password se Offline POS khol sakta hai.`,
-        tone: 'success',
-      });
-      setOlPassword('');
-      setOlConfirm('');
-      setOlOpen(false);
-      load();
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleRemoveOfflineLogin = async () => {
-    setSaving(true);
-    try {
-      const res = await fetch('/api/admin', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'remove_offline_login' }),
-      });
-      const d = await res.json();
-      if (!res.ok) return toast({ title: d.error || 'Failed', tone: 'error' });
-      saveOfflineVerifierLocal(null);
-      toast({ title: 'Offline Counter Login Disabled', tone: 'success' });
-      setOlRemoveOpen(false);
       load();
     } finally {
       setSaving(false);
@@ -384,44 +302,6 @@ export default function PermissionsPage() {
             </Button>
             {data.masterPasswordSet && (
               <Button size="sm" variant="outline" className="text-danger" onClick={() => setMpRemoveOpen(true)}>
-                <Trash2 className="h-3.5 w-3.5" /> Disable
-              </Button>
-            )}
-          </div>
-        </Card>
-      )}
-
-      {/* Offline Counter Login (ID & Password) Card */}
-      {user?.isOwner && (
-        <Card className="p-5 bg-gradient-to-br from-cyan/10 via-amber-500/5 to-emerald-500/5 border-cyan/30 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="h-10 w-10 rounded-xl bg-cyan/15 text-cyan-700 dark:text-cyan flex items-center justify-center shrink-0">
-              <WifiOff className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-display font-bold text-sm text-ink">Offline Counter Login (ID &amp; Password)</h3>
-                <Badge tone={data.offlineLogin?.configured ? 'green' : 'yellow'}>
-                  {data.offlineLogin?.configured ? 'Active' : 'Not Set'}
-                </Badge>
-              </div>
-              <p className="text-xs text-ink-subtle mt-0.5 leading-relaxed">
-                Internet band hote hi login page automatically simple <strong>Offline Login ID &amp; Password</strong> box dikhata hai — encrypted (PBKDF2) browser cache me sync hota hai.
-                {data.offlineLogin?.configured && (
-                  <span className="block mt-1 text-ink font-medium">
-                    Current ID: <span className="font-mono text-electric-blue dark:text-cyan">{data.offlineLogin.loginId}</span>
-                    {data.offlineLogin.updatedAt ? ` · Updated: ${formatDateTimeIST(data.offlineLogin.updatedAt)}` : ''}
-                  </span>
-                )}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="emerald" onClick={openOfflineLoginModal}>
-              <KeyRound className="h-3.5 w-3.5" /> {data.offlineLogin?.configured ? 'Change ID / Password' : 'Create Offline Login'}
-            </Button>
-            {data.offlineLogin?.configured && (
-              <Button size="sm" variant="outline" className="text-danger" onClick={() => setOlRemoveOpen(true)}>
                 <Trash2 className="h-3.5 w-3.5" /> Disable
               </Button>
             )}
@@ -672,82 +552,6 @@ export default function PermissionsPage() {
             <Button type="button" variant="outline" onClick={() => setRemoveTarget(null)}>Cancel</Button>
             <Button type="button" variant="danger" disabled={saving} onClick={handleRemoveUser}>
               {saving ? 'Removing...' : 'Yes, Remove Access'}
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Set / Change Offline Counter Login Modal */}
-      <Modal
-        open={olOpen}
-        onClose={() => setOlOpen(false)}
-        title={data.offlineLogin?.configured ? 'Change Offline Login ID / Password' : 'Create Offline Counter Login'}
-        subtitle="Password browser me hi encrypt (PBKDF2-SHA256) hokar save hota hai"
-      >
-        <form onSubmit={handleSaveOfflineLogin} className="space-y-3.5">
-          <div>
-            <Label htmlFor="ol-id">Offline Login ID (e.g. counter / printhub)</Label>
-            <Input
-              id="ol-id"
-              required
-              minLength={3}
-              maxLength={40}
-              value={olId}
-              onChange={(e) => setOlId(e.target.value)}
-              placeholder="counter"
-              className="font-mono"
-            />
-          </div>
-          <div>
-            <Label htmlFor="ol-pw">
-              {data.offlineLogin?.configured
-                ? 'New Offline Password (optional — sirf ID badalni ho to blank chhodein)'
-                : 'Offline Password (min 4 characters)'}
-            </Label>
-            <Input
-              id="ol-pw"
-              type="password"
-              required={!data.offlineLogin?.configured}
-              minLength={4}
-              value={olPassword}
-              onChange={(e) => setOlPassword(e.target.value)}
-              placeholder="Enter offline password"
-            />
-          </div>
-          <div>
-            <Label htmlFor="ol-confirm">Confirm Offline Password</Label>
-            <Input
-              id="ol-confirm"
-              type="password"
-              required={Boolean(olPassword)}
-              minLength={4}
-              value={olConfirm}
-              onChange={(e) => setOlConfirm(e.target.value)}
-              placeholder="Re-enter offline password"
-            />
-          </div>
-          <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 p-3 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed">
-            <strong>Note:</strong> Offline ID/Password change karne ke baad jis PC/EXE me offline use karna hai, wahan internet ON rakh kar 1 baar app refresh kar lein taaki naya encrypted login save ho jaye.
-          </div>
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="outline" onClick={() => setOlOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="emerald" disabled={saving}>
-              {saving ? 'Encrypting & Saving...' : 'Save Offline Login'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Confirm Disable Offline Login */}
-      <Modal open={olRemoveOpen} onClose={() => setOlRemoveOpen(false)} title="Disable Offline Counter Login?">
-        <div className="space-y-4">
-          <p className="text-sm text-ink-subtle">
-            Kya aap Offline Login ID (<strong className="font-mono text-ink">{data.offlineLogin?.loginId}</strong>) disable karna chahte hain? Internet band hone par Logout ke baad offline unlock band ho jayega.
-          </p>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setOlRemoveOpen(false)}>Cancel</Button>
-            <Button type="button" variant="danger" disabled={saving} onClick={handleRemoveOfflineLogin}>
-              {saving ? 'Disabling...' : 'Yes, Disable'}
             </Button>
           </div>
         </div>

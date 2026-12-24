@@ -6,7 +6,6 @@
   "server": {
     "url": "https://printhub-ashen.vercel.app",
     "cleartext": false,
-    "errorPath": "offline.html",
     "allowNavigation": [
       "printhub-ashen.vercel.app"
     ]

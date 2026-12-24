@@ -25,14 +25,12 @@ import {
   User,
   WifiOff,
   X,
-  RefreshCw,
 } from 'lucide-react';
 import { NAV_GROUPS } from '@/lib/constants';
 import { t, type Language } from '@/lib/i18n';
 import { useApp, type AccentMode, type ThemeMode } from '@/components/providers/AppProvider';
 import { PrintHubLogo } from '@/components/brand/PrintHubLogo';
-import { Badge, Button, cn, Modal } from '@/components/ui/primitives';
-import { readOfflineQueue, syncOfflineQueue } from '@/lib/offline-queue';
+import { Badge, cn, Modal } from '@/components/ui/primitives';
 
 function NavIcon({ name, className }: { name: string; className?: string }) {
   const IconComp = (Icons as unknown as Record<string, React.ComponentType<{ className?: string }>>)[name];
@@ -168,19 +166,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [searchResults, setSearchResults] = useState<Array<{ id: string; title: string; kind: string; href: string }>>([]);
   const [istClock, setIstClock] = useState('');
   const [isOnline, setIsOnline] = useState(true);
-  const [queuedCount, setQueuedCount] = useState(0);
 
-  // Redirect to login if unauthenticated (never kick offline user with cached/unlocked session out of POS)
+  // Redirect to login if unauthenticated
   useEffect(() => {
     if (!loadingAuth && !user) {
-      if (
-        typeof window !== 'undefined' &&
-        !navigator.onLine &&
-        (window.localStorage.getItem('ph_offline_session_cache_v1') ||
-          window.localStorage.getItem('ph_offline_unlocked_v1'))
-      ) {
-        return;
-      }
       router.replace('/login');
     }
   }, [loadingAuth, user, router]);
@@ -205,12 +194,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(id);
   }, []);
 
-  // Online / Offline monitor + queue count
+  // Live internet connection indicator
   useEffect(() => {
-    const updateNet = () => {
-      setIsOnline(navigator.onLine);
-      setQueuedCount(readOfflineQueue().length);
-    };
+    const updateNet = () => setIsOnline(navigator.onLine);
     updateNet();
     window.addEventListener('online', updateNet);
     window.addEventListener('offline', updateNet);
@@ -333,33 +319,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [searchQuery]);
 
   const handleLogout = async () => {
-    try {
-      window.localStorage.removeItem('ph_offline_session_cache_v1');
-      window.localStorage.removeItem('ph_offline_unlocked_v1');
-      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-        navigator.serviceWorker.controller.postMessage({ type: 'CLEAR_OFFLINE_CACHE' });
-      }
-    } catch {
-      // ignore
-    }
-    if (navigator.onLine) {
-      await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
-      await refreshSession();
-    } else {
-      window.location.href = '/login';
-      return;
-    }
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+    await refreshSession();
     router.push('/login');
-  };
-
-  const handleSyncOffline = async () => {
-    const res = await syncOfflineQueue();
-    setQueuedCount(readOfflineQueue().length);
-    toast({
-      title: `Offline Sync Complete`,
-      description: `Synced: ${res.synced} · Failed: ${res.failed}`,
-      tone: res.failed > 0 ? 'warning' : 'success',
-    });
   };
 
   const quickItems = useMemo(
@@ -643,10 +605,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
                   : 'bg-amber-500/15 border-amber-500/35 text-amber-800 dark:text-amber-200'
               )}
-              title={isOnline ? 'Connected — Auto-sync active' : 'Offline — Bills saved locally & auto-sync when internet returns'}
+              title={isOnline ? 'Connected — Live Cloud Sync' : 'No Internet Connection'}
             >
               <span className={cn('h-1.5 w-1.5 rounded-full', isOnline ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse')} />
-              {isOnline ? 'Online' : 'Offline'}
+              {isOnline ? 'Online' : 'No Net'}
             </div>
 
             <div className="hidden 2xl:block text-[11px] font-mono text-ink-subtle px-1.5 whitespace-nowrap shrink-0">
@@ -947,22 +909,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </header>
 
-        {/* Offline / Pending Sync Banner */}
-        {(!isOnline || queuedCount > 0) && (
-          <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 flex items-center justify-between text-xs text-amber-900 dark:text-amber-200 no-print">
-            <div className="flex items-center gap-2">
-              <WifiOff className="h-3.5 w-3.5" />
-              <span>
-                {!isOnline
-                  ? 'Offline mode active — new POS bills will be safely queued locally.'
-                  : `${queuedCount} offline bill(s) waiting to sync to server database.`}
-              </span>
-            </div>
-            {isOnline && queuedCount > 0 && (
-              <Button size="sm" variant="outline" onClick={handleSyncOffline} className="h-7 text-[11px]">
-                <RefreshCw className="h-3 w-3" /> Sync Now
-              </Button>
-            )}
+        {/* No Internet Banner */}
+        {!isOnline && (
+          <div className="bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 flex items-center gap-2 text-xs text-amber-900 dark:text-amber-200 no-print">
+            <WifiOff className="h-3.5 w-3.5" />
+            <span>Internet connection band hai — bills save karne ke liye internet connect karein.</span>
           </div>
         )}
 

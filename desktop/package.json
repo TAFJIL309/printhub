@@ -28,8 +28,6 @@
       "main.js",
       "preload.js",
       "setup.html",
-      "offline.html",
-      "offline-pos.html",
       "config.json",
       "build/icon.png"
     ],

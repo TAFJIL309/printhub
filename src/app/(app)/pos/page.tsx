@@ -22,14 +22,6 @@ import { buildUpiUri, formatINR, toPaise } from '@/lib/format';
 import { Badge, Button, Card, Input, Label, Modal, NumericInput, PageHeader, Select } from '@/components/ui/primitives';
 import { FlexCalculator, type FlexAddItem } from '@/components/pos/FlexCalculator';
 import { QrCodeImage } from '@/components/common/QrCodeCanvas';
-import { OfflineReceiptOverlay } from '@/components/invoice/OfflineReceiptOverlay';
-import {
-  enqueueOfflineBill,
-  readOfflineHeldBills,
-  removeOfflineHeldBill,
-  saveOfflineHeldBill,
-  type OfflineReceiptData,
-} from '@/lib/offline-queue';
 
 interface CartItem {
   key: string;
@@ -104,7 +96,6 @@ export default function PosBillingPage() {
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [upiModalOpen, setUpiModalOpen] = useState(false);
-  const [offlineReceipt, setOfflineReceipt] = useState<OfflineReceiptData | null>(null);
   const [newCust, setNewCust] = useState({ name: '', mobile: '', address: '', gstin: '' });
   const [submitting, setSubmitting] = useState(false);
   const [idempKey, setIdempKey] = useState(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
@@ -144,39 +135,7 @@ export default function PosBillingPage() {
   }, []);
 
   useEffect(() => {
-    const CATALOG_KEY = 'ph_offline_pos_catalog_v1';
-    const hydrateFromCache = () => {
-      try {
-        const raw = window.localStorage.getItem(CATALOG_KEY);
-        if (!raw) return;
-        const c = JSON.parse(raw);
-        if (Array.isArray(c.products) && c.products.length > 0) setProducts(c.products);
-        if (Array.isArray(c.services) && c.services.length > 0) setServices(c.services);
-        if (Array.isArray(c.customers) && c.customers.length > 0) {
-          setCustomers(c.customers);
-          const walkin = c.customers.find((x: Record<string, unknown>) => x.is_walkin);
-          setSelectedCustomerId((prev) => prev || String((walkin || c.customers[0]).id));
-        }
-        if (Array.isArray(c.bankAccounts)) {
-          setBanks(c.bankAccounts);
-          if (c.bankAccounts[0]) setSelectedBankId((prev) => prev || String(c.bankAccounts[0].id));
-        }
-        if (Array.isArray(c.upiAccounts)) {
-          setUpis(c.upiAccounts);
-          if (c.upiAccounts[0]) setSelectedUpiId((prev) => prev || String(c.upiAccounts[0].id));
-        }
-      } catch {
-        // ignore corrupt cache
-      }
-    };
-
-    // Hydrate instantly so POS works offline with zero blank screen
-    hydrateFromCache();
-    const localHeld = readOfflineHeldBills();
-    if (localHeld.length > 0) setHeldBills(localHeld);
-
     const load = async () => {
-      if (!navigator.onLine || user?.id === 'offline-counter') return;
       const results = await Promise.allSettled([
         fetch('/api/products').then((r) => (r.ok ? r.json() : null)),
         fetch('/api/services').then((r) => (r.ok ? r.json() : null)),
@@ -207,29 +166,7 @@ export default function PosBillingPage() {
         if (payD.upiAccounts?.[0]) setSelectedUpiId(String(payD.upiAccounts[0].id));
       }
       if (hD?.heldBills) {
-        const localHeld = readOfflineHeldBills();
-        setHeldBills([...localHeld, ...hD.heldBills]);
-      }
-
-      // Save fresh snapshot locally for 100% offline POS billing
-      if (pD?.products || sD?.services || cD?.customers) {
-        try {
-          const prevRaw = window.localStorage.getItem(CATALOG_KEY);
-          const prev = prevRaw ? JSON.parse(prevRaw) : {};
-          window.localStorage.setItem(
-            CATALOG_KEY,
-            JSON.stringify({
-              products: pD?.products || prev.products || [],
-              services: sD?.services || prev.services || [],
-              customers: cD?.customers || prev.customers || [],
-              bankAccounts: payD?.bankAccounts || prev.bankAccounts || [],
-              upiAccounts: payD?.upiAccounts || prev.upiAccounts || [],
-              savedAt: new Date().toISOString(),
-            })
-          );
-        } catch {
-          // ignore storage quota errors
-        }
+        setHeldBills(hD.heldBills);
       }
     };
     load();
@@ -442,35 +379,6 @@ export default function PosBillingPage() {
 
   const handleQuickAddCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
-    const createLocalCustomer = () => {
-      const tempId = `offline-cust-${Date.now()}`;
-      const localCustomer = {
-        id: tempId,
-        name: newCust.name.trim(),
-        mobile: newCust.mobile.trim(),
-        address: newCust.address.trim(),
-        gstin: newCust.gstin.trim(),
-        is_walkin: 0,
-        outstanding_paise: 0,
-        _offlineNewCustomer: {
-          name: newCust.name.trim(),
-          mobile: newCust.mobile.trim(),
-          address: newCust.address.trim(),
-          gstin: newCust.gstin.trim(),
-        },
-      };
-      setCustomers((prev) => [localCustomer, ...prev]);
-      setSelectedCustomerId(tempId);
-      setNewCust({ name: '', mobile: '', address: '', gstin: '' });
-      setAddCustOpen(false);
-      toast({ title: 'Customer saved offline & selected!', description: 'Net aate hi cloud me auto-add ho jayega.', tone: 'success' });
-    };
-
-    if (!navigator.onLine || user?.id === 'offline-counter') {
-      createLocalCustomer();
-      return;
-    }
-
     try {
       const res = await fetch('/api/customers', {
         method: 'POST',
@@ -485,7 +393,7 @@ export default function PosBillingPage() {
       setAddCustOpen(false);
       toast({ title: 'Customer added & selected!', tone: 'success' });
     } catch {
-      createLocalCustomer();
+      toast({ title: 'Unable to save customer — check internet connection.', tone: 'error' });
     }
   };
 
@@ -493,19 +401,6 @@ export default function PosBillingPage() {
     if (cart.length === 0) return;
     const label = `${selectedCustomer?.name || 'Walk-in'} · ${formatINR(totals.grand)}`;
     const heldPayload = { cart, selectedCustomerId, isGst, overallDiscount, notes };
-    const holdLocal = () => {
-      const localId = `offline-hold-${Date.now()}`;
-      const record = { id: localId, label: `${label} (Offline)`, payload: heldPayload, isOffline: true };
-      saveOfflineHeldBill(record);
-      setHeldBills((prev) => [record, ...prev]);
-      setCart([]);
-      toast({ title: 'Bill held offline!', description: 'Resume anytime from Held Bills (F7).', tone: 'info' });
-    };
-
-    if (!navigator.onLine || user?.id === 'offline-counter') {
-      holdLocal();
-      return;
-    }
     try {
       const res = await fetch('/api/pos/hold', {
         method: 'POST',
@@ -518,17 +413,16 @@ export default function PosBillingPage() {
         setCart([]);
         toast({ title: 'Bill held safely!', description: 'Resume anytime from Held Bills.', tone: 'info' });
       } else {
-        holdLocal();
+        toast({ title: d.error || 'Could not hold bill', tone: 'error' });
       }
     } catch {
-      holdLocal();
+      toast({ title: 'Check internet connection to hold bill.', tone: 'error' });
     }
   };
 
   const submitSale = async () => {
     if (cart.length === 0) return toast({ title: 'Add at least one product or printing service.', tone: 'warning' });
-    const isOfflineFlow = !navigator.onLine || user?.id === 'offline-counter';
-    if (!isOfflineFlow && (!selectedCustomerId || !activeBranchId)) {
+    if (!selectedCustomerId || !activeBranchId) {
       return toast({ title: 'Select customer and branch.', tone: 'warning' });
     }
 
@@ -573,97 +467,8 @@ export default function PosBillingPage() {
       payments,
     };
 
-    const queueOffline = () => {
-      const offlineNumber = `OFF-${Date.now().toString().slice(-6)}`;
-      const nowIso = new Date().toISOString();
-      const paymentStatus = totals.duePaise <= 0 ? 'paid' : totals.paidTotalPaise > 0 ? 'partial' : 'unpaid';
-      const custRecord = selectedCustomer as Record<string, unknown> | undefined;
-      const offlineNewCustomer = custRecord?._offlineNewCustomer as
-        | { name: string; mobile?: string; address?: string; gstin?: string }
-        | undefined;
-      const receiptData: OfflineReceiptData = {
-        sale: {
-          invoice_number: offlineNumber,
-          sale_date: nowIso,
-          branch_name: branches.find((b) => b.id === activeBranchId)?.name || 'Barhi HO',
-          salesperson_name: user?.name || 'Counter',
-          customer_name: String(custRecord?.name || 'Walk-in Customer'),
-          customer_mobile: String(custRecord?.mobile || ''),
-          customer_address: String(custRecord?.address || ''),
-          customer_gstin: String(custRecord?.gstin || ''),
-          is_gst_invoice: isGst ? 1 : 0,
-          payment_status: paymentStatus,
-          subtotal_paise: totals.subP,
-          item_discount_paise: totals.itemDiscP,
-          overall_discount_paise: totals.overDisc,
-          design_charge_paise: toPaise(designCharge),
-          delivery_charge_paise: toPaise(deliveryCharge),
-          installation_charge_paise: toPaise(installCharge),
-          cgst_paise: isGst ? Math.round(totals.taxP / 2) : 0,
-          sgst_paise: isGst ? totals.taxP - Math.round(totals.taxP / 2) : 0,
-          tax_paise: totals.taxP,
-          round_off_paise: totals.roundOff,
-          grand_total_paise: totals.grand,
-          paid_paise: totals.paidTotalPaise,
-          due_paise: totals.duePaise,
-        },
-        items: cart.map((it) => {
-          const effQty = it.areaSqFt && it.areaSqFt > 0 ? it.areaSqFt : it.qty;
-          const gross = Math.round(effQty * toPaise(it.unitPriceRupees));
-          return {
-            item_name: it.itemName,
-            hsn_sac: it.hsnSac || null,
-            pricing_unit: it.pricingUnit || 'pc',
-            area_sqft: it.areaSqFt || null,
-            qty: it.qty,
-            unit_price_paise: toPaise(it.unitPriceRupees),
-            tax_rate: it.taxRate,
-            line_total_paise: gross - toPaise(it.discountRupees) + toPaise(it.extraChargesRupees),
-          };
-        }),
-        business: business ? (business as unknown as Record<string, unknown>) : null,
-        bank: banks.find((b) => String(b.id) === selectedBankId) || banks[0] || null,
-        upi: activeUpi || null,
-        preferences: { showUpiQr: true, showBankDetails: true, showSignature: true },
-      };
-
-      enqueueOfflineBill({
-        idempotencyKey: idempKey,
-        offlineNumber,
-        queuedAt: nowIso,
-        customerName: String(custRecord?.name || 'Walk-in Customer'),
-        customerMobile: String(custRecord?.mobile || ''),
-        totalRupees: totals.grand / 100,
-        payload,
-        offlineNewCustomer,
-        receiptData,
-        status: 'queued',
-      });
-      setCart([]);
-      setPaidInput('');
-      setSecondPaidInput('');
-      setTxnRef('');
-      setOverallDiscount(0);
-      setDeliveryCharge(0);
-      setDesignCharge(0);
-      setInstallCharge(0);
-      setUpiModalOpen(false);
-      setOfflineReceipt(receiptData);
-      setIdempKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-      toast({
-        title: `Offline Bill ${offlineNumber} Ready!`,
-        description: 'Print / PDF / PNG save kar lein — net aate hi auto-sync ho jayega.',
-        tone: 'success',
-      });
-    };
-
     setSubmitting(true);
     try {
-      if (!navigator.onLine || user?.id === 'offline-counter') {
-        queueOffline();
-        return;
-      }
-
       const res = await fetch('/api/pos/sale', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -691,7 +496,7 @@ export default function PosBillingPage() {
       setIdempKey(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       router.push(`/invoices/${d.saleId}`);
     } catch {
-      queueOffline();
+      toast({ title: 'Network Error', description: 'Internet connection check karke dobara Complete Sale dabayein.', tone: 'error' });
     } finally {
       setSubmitting(false);
     }
@@ -699,8 +504,7 @@ export default function PosBillingPage() {
 
   const handleCompleteSale = async () => {
     if (cart.length === 0) return toast({ title: 'Add at least one product or printing service.', tone: 'warning' });
-    const isOfflineFlow = !navigator.onLine || user?.id === 'offline-counter';
-    if (!isOfflineFlow && (!selectedCustomerId || !activeBranchId)) {
+    if (!selectedCustomerId || !activeBranchId) {
       return toast({ title: 'Select customer and branch.', tone: 'warning' });
     }
     // If UPI payment is selected (primary or split), open big scannable QR popup first
@@ -996,11 +800,7 @@ export default function PosBillingPage() {
   );
 
   return (
-    <>
-    {offlineReceipt && (
-      <OfflineReceiptOverlay receipt={offlineReceipt} onClose={() => setOfflineReceipt(null)} />
-    )}
-    <div className={`flex flex-col gap-3 lg:h-[calc(100vh-7.5rem)] lg:min-h-[500px] lg:max-h-[860px] ${offlineReceipt ? 'no-print hidden' : ''}`}>
+    <div className="flex flex-col gap-3 lg:h-[calc(100vh-7.5rem)] lg:min-h-[500px] lg:max-h-[860px]">
       <div className="shrink-0">
         <PageHeader
           title="POS Counter Billing"
@@ -1296,11 +1096,7 @@ export default function PosBillingPage() {
                     setIsGst(Boolean(p.isGst));
                     setOverallDiscount(Number(p.overallDiscount || 0));
                     setNotes(String(p.notes || ''));
-                    if (String(hb.id).startsWith('offline-hold-')) {
-                      removeOfflineHeldBill(String(hb.id));
-                    } else {
-                      await fetch(`/api/pos/hold?id=${hb.id}`, { method: 'DELETE' }).catch(() => undefined);
-                    }
+                    await fetch(`/api/pos/hold?id=${hb.id}`, { method: 'DELETE' }).catch(() => undefined);
                     setHeldBills((prev) => prev.filter((x) => x.id !== hb.id));
                     setHeldOpen(false);
                   }}
@@ -1313,6 +1109,5 @@ export default function PosBillingPage() {
         </div>
       </Modal>
     </div>
-    </>
   );
 }
