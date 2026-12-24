@@ -14,6 +14,10 @@ import {
 import type { Language } from '@/lib/i18n';
 
 export type ThemeMode = 'light' | 'dark' | 'system';
+export type AccentMode = 'cmyk' | 'ivory' | 'emerald' | 'violet' | 'rose';
+export type DensityMode = 'comfortable' | 'compact';
+export type CardStyleMode = 'elevated' | 'flat';
+export type SidebarStyleMode = 'match' | 'dark';
 
 export interface AuthUser {
   id: string;
@@ -72,6 +76,15 @@ interface AppContextValue {
   setLanguage: (l: Language) => void;
   theme: ThemeMode;
   setTheme: (t: ThemeMode) => void;
+  accent: AccentMode;
+  setAccent: (a: AccentMode) => void;
+  density: DensityMode;
+  setDensity: (d: DensityMode) => void;
+  cardStyle: CardStyleMode;
+  setCardStyle: (c: CardStyleMode) => void;
+  sidebarStyle: SidebarStyleMode;
+  setSidebarStyle: (s: SidebarStyleMode) => void;
+  resetAppearance: () => void;
   refreshSession: () => Promise<boolean>;
   unlockOfflineSession: (loginDisplayId: string) => void;
   isOffline: boolean;
@@ -167,6 +180,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [language, setLanguageState] = useState<Language>('en');
   const [theme, setThemeState] = useState<ThemeMode>('light');
+  const [accent, setAccentState] = useState<AccentMode>('cmyk');
+  const [density, setDensityState] = useState<DensityMode>('comfortable');
+  const [cardStyle, setCardStyleState] = useState<CardStyleMode>('elevated');
+  const [sidebarStyle, setSidebarStyleState] = useState<SidebarStyleMode>('match');
   const [isOffline, setIsOffline] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -195,6 +212,46 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [applyTheme]
   );
+
+  const setAccent = useCallback((mode: AccentMode) => {
+    setAccentState(mode);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('ph_accent', mode);
+      document.documentElement.setAttribute('data-accent', mode);
+    }
+  }, []);
+
+  const setDensity = useCallback((mode: DensityMode) => {
+    setDensityState(mode);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('ph_density', mode);
+      document.documentElement.setAttribute('data-density', mode);
+    }
+  }, []);
+
+  const setCardStyle = useCallback((mode: CardStyleMode) => {
+    setCardStyleState(mode);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('ph_cards', mode);
+      document.documentElement.setAttribute('data-cards', mode);
+    }
+  }, []);
+
+  const setSidebarStyle = useCallback((mode: SidebarStyleMode) => {
+    setSidebarStyleState(mode);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('ph_sidebar_style', mode);
+      document.documentElement.setAttribute('data-sidebar', mode);
+    }
+  }, []);
+
+  const resetAppearance = useCallback(() => {
+    setTheme('light');
+    setAccent('cmyk');
+    setDensity('comfortable');
+    setCardStyle('elevated');
+    setSidebarStyle('match');
+  }, [setTheme, setAccent, setDensity, setCardStyle, setSidebarStyle]);
 
   const setLanguage = useCallback((lang: Language) => {
     setLanguageState(lang);
@@ -321,10 +378,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const savedTheme = (window.localStorage.getItem('ph_theme') as ThemeMode) || 'light';
+    const savedAccent = (window.localStorage.getItem('ph_accent') as AccentMode) || 'cmyk';
+    const savedDensity = (window.localStorage.getItem('ph_density') as DensityMode) || 'comfortable';
+    const savedCards = (window.localStorage.getItem('ph_cards') as CardStyleMode) || 'elevated';
+    const savedSidebar = (window.localStorage.getItem('ph_sidebar_style') as SidebarStyleMode) || 'match';
     const savedLang = (window.localStorage.getItem('ph_lang') as Language) || 'en';
     setThemeState(savedTheme);
+    setAccentState(savedAccent);
+    setDensityState(savedDensity);
+    setCardStyleState(savedCards);
+    setSidebarStyleState(savedSidebar);
     setLanguageState(savedLang);
     applyTheme(savedTheme);
+    document.documentElement.setAttribute('data-accent', savedAccent);
+    document.documentElement.setAttribute('data-density', savedDensity);
+    document.documentElement.setAttribute('data-cards', savedCards);
+    document.documentElement.setAttribute('data-sidebar', savedSidebar);
     refreshSession();
 
     // Auto-update PWA Service Worker whenever a new deployment goes live
@@ -440,6 +509,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setLanguage,
         theme,
         setTheme,
+        accent,
+        setAccent,
+        density,
+        setDensity,
+        cardStyle,
+        setCardStyle,
+        sidebarStyle,
+        setSidebarStyle,
+        resetAppearance,
         refreshSession,
         unlockOfflineSession,
         isOffline,

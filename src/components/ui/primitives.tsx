@@ -21,12 +21,12 @@ export function Button({
   ...props
 }: ButtonProps) {
   const variants: Record<string, string> = {
-    primary: 'bg-electric-blue hover:bg-blue-700 text-white shadow-sm shadow-blue-500/20',
-    secondary: 'bg-deep-navy dark:bg-slate-700 hover:bg-slate-800 text-white',
+    primary: 'accent-btn',
+    secondary: 'bg-deep-navy dark:bg-slate-700 hover:bg-slate-800 text-white shadow-sm',
     emerald: 'bg-emerald-green hover:bg-emerald-600 text-white shadow-sm shadow-emerald-500/20',
     outline: 'bg-surface-card border border-surface-border hover:bg-surface-high text-ink',
     ghost: 'hover:bg-surface-high text-ink-muted hover:text-ink',
-    danger: 'bg-danger hover:bg-red-600 text-white',
+    danger: 'bg-danger hover:bg-red-600 text-white shadow-sm shadow-red-500/20',
   };
   const sizes: Record<string, string> = {
     sm: 'h-8 px-3 text-xs rounded-[10px]',
@@ -37,7 +37,7 @@ export function Button({
   return (
     <button
       className={cn(
-        'inline-flex items-center justify-center gap-2 font-medium transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-electric-blue/40 disabled:opacity-50 disabled:pointer-events-none select-none',
+        'inline-flex items-center justify-center gap-2 font-medium transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 disabled:pointer-events-none select-none',
         variants[variant],
         sizes[size],
         className
@@ -55,7 +55,7 @@ export function Card({
   return (
     <div
       className={cn(
-        'bg-surface-card border border-surface-border dark:border-slate-700/70 rounded-card shadow-card transition-all duration-200',
+        'bg-surface-card border border-surface-border dark:border-slate-700/65 rounded-card studio-card transition-all duration-200',
         className
       )}
       {...props}
@@ -69,7 +69,7 @@ export function Input({ className, ...props }: React.InputHTMLAttributes<HTMLInp
   return (
     <input
       className={cn(
-        'w-full h-10 px-3.5 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-electric-blue/30 focus:border-electric-blue transition-all',
+        'w-full h-10 px-3.5 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink placeholder:text-ink-subtle focus:outline-none accent-focus transition-all',
         className
       )}
       {...props}
@@ -161,7 +161,7 @@ export function Select({ className, children, ...props }: React.SelectHTMLAttrib
   return (
     <select
       className={cn(
-        'w-full h-10 px-3 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink focus:outline-none focus:ring-2 focus:ring-electric-blue/30 focus:border-electric-blue transition-all',
+        'w-full h-10 px-3 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink focus:outline-none accent-focus transition-all',
         className
       )}
       {...props}
@@ -175,7 +175,7 @@ export function Textarea({ className, ...props }: React.TextareaHTMLAttributes<H
   return (
     <textarea
       className={cn(
-        'w-full p-3 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink placeholder:text-ink-subtle focus:outline-none focus:ring-2 focus:ring-electric-blue/30 focus:border-electric-blue transition-all',
+        'w-full p-3 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink placeholder:text-ink-subtle focus:outline-none accent-focus transition-all',
         className
       )}
       {...props}
@@ -282,12 +282,22 @@ export function PageHeader({
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
       <div>
         <div className="flex items-center gap-2.5 flex-wrap">
+          <span
+            aria-hidden="true"
+            className="hidden sm:grid grid-cols-2 gap-[2.5px] shrink-0 mt-0.5"
+            title="CMYK Studio"
+          >
+            <span className="h-[6px] w-[6px] rounded-[2px] bg-cyan" />
+            <span className="h-[6px] w-[6px] rounded-[2px] bg-magenta" />
+            <span className="h-[6px] w-[6px] rounded-[2px] bg-amber-400" />
+            <span className="h-[6px] w-[6px] rounded-[2px]" style={{ backgroundColor: 'var(--accent)' }} />
+          </span>
           <h1 className="font-display font-bold text-2xl sm:text-[26px] tracking-tight text-ink">
             {title}
           </h1>
           {badge}
         </div>
-        {subtitle && <p className="text-sm text-ink-subtle mt-0.5">{subtitle}</p>}
+        {subtitle && <p className="text-sm text-ink-subtle mt-0.5 sm:pl-[24px]">{subtitle}</p>}
       </div>
       {actions && <div className="flex items-center gap-2 flex-wrap">{actions}</div>}
     </div>

@@ -16,7 +16,9 @@ import {
   Menu,
   Monitor,
   Moon,
+  Palette,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Sun,
@@ -27,7 +29,7 @@ import {
 } from 'lucide-react';
 import { NAV_GROUPS } from '@/lib/constants';
 import { t, type Language } from '@/lib/i18n';
-import { useApp } from '@/components/providers/AppProvider';
+import { useApp, type AccentMode, type ThemeMode } from '@/components/providers/AppProvider';
 import { PrintHubLogo } from '@/components/brand/PrintHubLogo';
 import { Badge, Button, cn, Modal } from '@/components/ui/primitives';
 import { readOfflineQueue, syncOfflineQueue } from '@/lib/offline-queue';
@@ -38,40 +40,56 @@ function NavIcon({ name, className }: { name: string; className?: string }) {
   return <IconComp className={className} />;
 }
 
-const GROUP_ICON_STYLES: Record<string, { idle: string; active: string }> = {
+const GROUP_ICON_STYLES: Record<string, { idle: string; darkIdle: string; active: string }> = {
   core: {
     idle: 'bg-blue-500/15 dark:bg-blue-500/20 text-electric-blue dark:text-blue-300',
+    darkIdle: 'bg-blue-500/20 text-blue-300',
     active: 'bg-gradient-to-br from-electric-blue to-cyan text-white shadow-sm shadow-blue-500/40',
   },
   production: {
     idle: 'bg-pink-500/15 dark:bg-pink-500/20 text-magenta dark:text-pink-300',
+    darkIdle: 'bg-pink-500/20 text-pink-300',
     active: 'bg-gradient-to-br from-magenta to-purple text-white shadow-sm shadow-pink-500/40',
   },
   catalog: {
     idle: 'bg-cyan-500/15 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300',
+    darkIdle: 'bg-cyan-500/20 text-cyan-300',
     active: 'bg-gradient-to-br from-cyan to-electric-blue text-white shadow-sm shadow-cyan-500/40',
   },
   parties: {
     idle: 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300',
+    darkIdle: 'bg-emerald-500/20 text-emerald-300',
     active: 'bg-gradient-to-br from-emerald-green to-teal-500 text-white shadow-sm shadow-emerald-500/40',
   },
   finance: {
     idle: 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300',
+    darkIdle: 'bg-amber-500/20 text-amber-300',
     active: 'bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-sm shadow-amber-500/40',
   },
   team: {
     idle: 'bg-indigo-500/15 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300',
+    darkIdle: 'bg-indigo-500/20 text-indigo-300',
     active: 'bg-gradient-to-br from-indigo-500 to-blue-600 text-white shadow-sm shadow-indigo-500/40',
   },
   intel: {
     idle: 'bg-purple-500/15 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300',
+    darkIdle: 'bg-purple-500/20 text-purple-300',
     active: 'bg-gradient-to-br from-purple to-magenta text-white shadow-sm shadow-purple-500/40',
   },
   system: {
     idle: 'bg-slate-500/15 dark:bg-slate-500/20 text-slate-600 dark:text-slate-300',
+    darkIdle: 'bg-slate-500/25 text-slate-300',
     active: 'bg-gradient-to-br from-slate-700 to-slate-900 dark:from-blue-500 dark:to-indigo-600 text-white shadow-sm',
   },
 };
+
+const ACCENT_PRESETS: Array<{ id: AccentMode; name: string; swatch: string; ring: string }> = [
+  { id: 'cmyk', name: 'Royal CMYK', swatch: '#2563EB', ring: 'rgba(37, 99, 235, 0.35)' },
+  { id: 'ivory', name: 'Ivory Teal', swatch: '#0E7490', ring: 'rgba(14, 116, 144, 0.35)' },
+  { id: 'emerald', name: 'Emerald', swatch: '#059669', ring: 'rgba(5, 150, 105, 0.35)' },
+  { id: 'violet', name: 'Violet', swatch: '#7C3AED', ring: 'rgba(124, 58, 237, 0.35)' },
+  { id: 'rose', name: 'Magenta', swatch: '#DB2777', ring: 'rgba(219, 39, 119, 0.35)' },
+];
 
 const SIMPLE_HREFS = [
   '/dashboard',
@@ -122,6 +140,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setLanguage,
     theme,
     setTheme,
+    accent,
+    setAccent,
+    density,
+    setDensity,
+    cardStyle,
+    setCardStyle,
+    sidebarStyle,
+    setSidebarStyle,
+    resetAppearance,
     refreshSession,
     toast,
   } = useApp();
@@ -134,7 +161,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement>(null);
+  const themeMenuRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Array<{ id: string; title: string; kind: string; href: string }>>([]);
   const [istClock, setIstClock] = useState('');
@@ -248,6 +277,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setSearchOpen(false);
         setQuickAddOpen(false);
         setLangMenuOpen(false);
+        setThemeMenuOpen(false);
         setShortcutsOpen(false);
         return;
       }
@@ -272,6 +302,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     const onClickOutside = (e: MouseEvent) => {
       if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
         setLangMenuOpen(false);
+      }
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target as Node)) {
+        setThemeMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -298,11 +331,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }, 180);
     return () => clearTimeout(timer);
   }, [searchQuery]);
-
-  const cycleTheme = () => {
-    const next = theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light';
-    setTheme(next);
-  };
 
   const handleLogout = async () => {
     try {
@@ -365,6 +393,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     [allNavItems]
   );
 
+  const isDarkSidebar = sidebarStyle === 'dark';
+  const activeAccentMeta = ACCENT_PRESETS.find((p) => p.id === accent) || ACCENT_PRESETS[0];
+
   const renderSidebarLink = (item: (typeof allNavItems)[number], compactMode: boolean, closeDrawer?: () => void) => {
     const active =
       pathname === item.href ||
@@ -380,9 +411,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         title={t(item.labelKey, language)}
         onClick={closeDrawer}
         className={cn(
-          'group flex items-center gap-2.5 px-2 py-1.5 rounded-[12px] text-[13px] font-medium transition-all duration-150',
+          'group flex items-center gap-2.5 px-2 py-1.5 rounded-[12px] text-[13px] font-medium transition-all duration-150 border border-transparent',
           active
-            ? 'bg-surface-high text-ink font-semibold shadow-sm'
+            ? 'sidebar-active-item text-ink font-semibold shadow-sm'
             : 'text-ink-muted hover:bg-surface-high/70 hover:text-ink',
           compactMode && 'justify-center px-0'
         )}
@@ -390,7 +421,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <span
           className={cn(
             'h-7 w-7 rounded-[9px] flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105',
-            active ? styleSet.active : styleSet.idle
+            active ? styleSet.active : isDarkSidebar ? styleSet.darkIdle : styleSet.idle
           )}
         >
           <NavIcon name={item.icon} className="h-[15px] w-[15px]" />
@@ -401,9 +432,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             className={cn(
               'text-[9px] font-bold px-1.5 py-0.5 rounded-full',
               item.badge === 'AI'
-                ? 'bg-purple-500/15 text-purple-600 dark:text-purple-300'
+                ? isDarkSidebar
+                  ? 'bg-purple-500/25 text-purple-200'
+                  : 'bg-purple-500/15 text-purple-600 dark:text-purple-300'
                 : item.badge === 'FAST'
                 ? 'bg-gradient-to-r from-electric-blue to-cyan text-white'
+                : isDarkSidebar
+                ? 'bg-cyan-500/25 text-cyan-200'
                 : 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
             )}
           >
@@ -434,12 +469,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <aside
         className={cn(
           'hidden lg:flex flex-col shrink-0 bg-surface-card border-r border-surface-border sticky top-0 h-screen transition-all duration-200 z-30 no-print',
+          isDarkSidebar && 'sidebar-studio-dark',
           collapsed ? 'w-[74px]' : 'w-[258px]'
         )}
       >
-        <div className="h-16 px-4 flex items-center justify-between border-b border-surface-border shrink-0">
+        <div className="cmyk-bar w-full shrink-0" />
+        <div className="h-[61px] px-4 flex items-center justify-between border-b border-surface-border shrink-0">
           <Link href="/dashboard" className="overflow-hidden">
-            <PrintHubLogo compact={collapsed} />
+            <PrintHubLogo compact={collapsed} darkText={isDarkSidebar} />
           </Link>
           <button
             onClick={() => setCollapsed((c) => !c)}
@@ -459,7 +496,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={toggleSimpleSidebar}
-                className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-surface-border bg-surface-low hover:bg-surface-high text-electric-blue transition-colors"
+                className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-surface-border bg-surface-low hover:bg-surface-high accent-text transition-colors"
                 title="Switch between Simple daily menu and full module list"
               >
                 {simpleSidebar ? 'Show All' : 'Simple'}
@@ -531,10 +568,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden no-print">
           <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm" onClick={() => setMobileMenuOpen(false)} />
-          <div className="relative w-[285px] max-w-[85vw] h-full bg-surface-card border-r border-surface-border flex flex-col z-10">
-            <div className="h-16 px-4 flex items-center justify-between border-b border-surface-border">
-              <PrintHubLogo />
-              <button onClick={() => setMobileMenuOpen(false)} className="h-8 w-8 rounded-full hover:bg-surface-high flex items-center justify-center">
+          <div className={cn('relative w-[285px] max-w-[85vw] h-full bg-surface-card border-r border-surface-border flex flex-col z-10', isDarkSidebar && 'sidebar-studio-dark')}>
+            <div className="cmyk-bar w-full shrink-0" />
+            <div className="h-[61px] px-4 flex items-center justify-between border-b border-surface-border">
+              <PrintHubLogo darkText={isDarkSidebar} />
+              <button onClick={() => setMobileMenuOpen(false)} className="h-8 w-8 rounded-full hover:bg-surface-high flex items-center justify-center text-ink-muted">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -556,11 +594,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         href={item.href}
                         onClick={() => setMobileMenuOpen(false)}
                         className={cn(
-                          'flex items-center gap-3 px-2.5 py-2 rounded-xl text-sm font-medium',
-                          active ? 'bg-surface-high text-ink font-semibold' : 'text-ink-muted'
+                          'flex items-center gap-3 px-2.5 py-2 rounded-xl text-sm font-medium border border-transparent',
+                          active ? 'sidebar-active-item text-ink font-semibold' : 'text-ink-muted'
                         )}
                       >
-                        <span className={cn('h-7 w-7 rounded-[9px] flex items-center justify-center shrink-0', active ? styleSet.active : styleSet.idle)}>
+                        <span className={cn('h-7 w-7 rounded-[9px] flex items-center justify-center shrink-0', active ? styleSet.active : isDarkSidebar ? styleSet.darkIdle : styleSet.idle)}>
                           <NavIcon name={item.icon} className="h-4 w-4" />
                         </span>
                         <span>{t(item.labelKey, language)}</span>
@@ -578,6 +616,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Sticky Header — Optimized to prevent clipping & wrapping on 1024px–1440px & mobile */}
         <header className="sticky top-0 z-20 h-16 bg-surface-card/90 backdrop-blur-md border-b border-surface-border px-3 sm:px-5 flex items-center gap-2 sm:gap-2.5 no-print">
+          <div className="cmyk-bar-subtle absolute bottom-0 left-0 right-0 pointer-events-none" />
           <button
             onClick={() => setMobileMenuOpen(true)}
             className="lg:hidden h-9 w-9 shrink-0 rounded-xl border border-surface-border flex items-center justify-center text-ink"
@@ -589,7 +628,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {/* Global Search Trigger — Spacious now that Branch Selector is removed */}
           <button
             onClick={() => setSearchOpen(true)}
-            className="flex items-center gap-2 h-9 px-3 rounded-xl bg-surface-low border border-surface-border text-xs text-ink-subtle hover:border-electric-blue/50 transition-colors flex-1 min-w-[140px] max-w-md lg:min-w-[240px]"
+            className="flex items-center gap-2 h-9 px-3 rounded-xl bg-surface-low border border-surface-border text-xs text-ink-subtle hover:border-[var(--accent-border)] transition-colors flex-1 min-w-[140px] max-w-md lg:min-w-[240px]"
           >
             <Search className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">Search invoices, customers, products... (Ctrl+K)</span>
@@ -671,14 +710,198 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Keyboard className="h-4 w-4" />
             </button>
 
-            {/* Theme Switch */}
-            <button
-              onClick={cycleTheme}
-              title={`Theme: ${theme}`}
-              className="h-9 w-9 shrink-0 rounded-xl border border-surface-border bg-surface-low flex items-center justify-center text-ink-muted hover:text-ink"
-            >
-              {theme === 'dark' ? <Moon className="h-4 w-4" /> : theme === 'system' ? <Monitor className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-            </button>
+            {/* Studio UI Customizer (Theme + Accent + Sidebar + Density + Cards) */}
+            <div ref={themeMenuRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setThemeMenuOpen((o) => !o)}
+                title="Customize UI Theme & Colors"
+                aria-label="Customize UI Theme & Colors"
+                aria-expanded={themeMenuOpen}
+                className={cn(
+                  'relative h-9 px-2.5 rounded-xl border bg-surface-low hover:bg-surface-high flex items-center gap-1.5 text-ink transition-all',
+                  themeMenuOpen ? 'border-[var(--accent-border)] ring-2 ring-[var(--accent-ring)]' : 'border-surface-border'
+                )}
+              >
+                <Palette className="h-4 w-4 shrink-0" style={{ color: activeAccentMeta.swatch }} />
+                <span
+                  className="hidden sm:inline-block h-2 w-2 rounded-full shrink-0"
+                  style={{ backgroundColor: activeAccentMeta.swatch }}
+                />
+              </button>
+
+              {themeMenuOpen && (
+                <div className="absolute right-0 mt-2 w-[276px] max-w-[92vw] rounded-2xl border border-surface-border bg-surface-card shadow-glass overflow-hidden z-50 animate-fade-up">
+                  <div className="cmyk-bar w-full" />
+                  <div className="p-3.5 space-y-3.5">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="font-display font-bold text-xs text-ink">UI Studio Customizer</div>
+                        <div className="text-[10.5px] text-ink-subtle">Live save — applies instantly</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={resetAppearance}
+                        className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-ink-subtle hover:text-ink px-2 py-1 rounded-lg hover:bg-surface-high transition-colors"
+                        title="Reset appearance to default"
+                      >
+                        <RotateCcw className="h-3 w-3" /> Reset
+                      </button>
+                    </div>
+
+                    {/* Light / Dark / System */}
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-ink-subtle mb-1.5">Appearance Mode</div>
+                      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-surface-low border border-surface-border">
+                        {(
+                          [
+                            { id: 'light', label: 'Ivory', Icon: Sun },
+                            { id: 'dark', label: 'Dark', Icon: Moon },
+                            { id: 'system', label: 'Auto', Icon: Monitor },
+                          ] as Array<{ id: ThemeMode; label: string; Icon: React.ComponentType<{ className?: string }> }>
+                        ).map(({ id, label, Icon }) => {
+                          const active = theme === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => setTheme(id)}
+                              className={cn(
+                                'flex items-center justify-center gap-1 h-7 rounded-lg text-[11px] font-semibold transition-all',
+                                active
+                                  ? 'bg-surface-card text-ink shadow-sm border border-surface-border'
+                                  : 'text-ink-subtle hover:text-ink'
+                              )}
+                            >
+                              <Icon className="h-3 w-3" /> {label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 5 Accent Color Skins */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-ink-subtle">Accent Color</span>
+                        <span className="text-[10.5px] font-semibold" style={{ color: activeAccentMeta.swatch }}>
+                          {activeAccentMeta.name}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-2">
+                        {ACCENT_PRESETS.map((preset) => {
+                          const active = accent === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setAccent(preset.id)}
+                              title={preset.name}
+                              aria-label={`Accent ${preset.name}`}
+                              className={cn(
+                                'h-9 rounded-xl flex items-center justify-center transition-transform hover:scale-105',
+                                active ? 'scale-105' : 'opacity-90 hover:opacity-100'
+                              )}
+                              style={{
+                                backgroundColor: preset.swatch,
+                                boxShadow: active ? `0 0 0 2px var(--surface-card), 0 0 0 4px ${preset.swatch}` : undefined,
+                              }}
+                            >
+                              {active && <Check className="h-4 w-4 text-white drop-shadow-sm" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* Sidebar Style */}
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-ink-subtle mb-1.5">Sidebar Style</div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSidebarStyle('match')}
+                          className={cn(
+                            'h-8 rounded-xl border text-[11px] font-semibold transition-all',
+                            sidebarStyle === 'match'
+                              ? 'accent-soft-bg border-[var(--accent-border)]'
+                              : 'bg-surface-low border-surface-border text-ink-muted hover:text-ink'
+                          )}
+                        >
+                          Match Theme
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSidebarStyle('dark')}
+                          className={cn(
+                            'h-8 rounded-xl border text-[11px] font-semibold transition-all flex items-center justify-center gap-1.5',
+                            sidebarStyle === 'dark'
+                              ? 'bg-[#0C1428] text-white border-[#334155] ring-2 ring-[var(--accent-ring)]'
+                              : 'bg-surface-low border-surface-border text-ink-muted hover:text-ink'
+                          )}
+                        >
+                          <span className="h-2 w-2 rounded-full bg-cyan" /> Midnight Navy
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Density & Cards */}
+                    <div className="grid grid-cols-2 gap-2.5 pt-0.5">
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-ink-subtle mb-1">Density</div>
+                        <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-surface-low border border-surface-border">
+                          <button
+                            type="button"
+                            onClick={() => setDensity('comfortable')}
+                            className={cn(
+                              'h-6 rounded-md text-[10px] font-semibold transition-all',
+                              density === 'comfortable' ? 'bg-surface-card text-ink shadow-sm' : 'text-ink-subtle'
+                            )}
+                          >
+                            Airy
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDensity('compact')}
+                            className={cn(
+                              'h-6 rounded-md text-[10px] font-semibold transition-all',
+                              density === 'compact' ? 'bg-surface-card text-ink shadow-sm' : 'text-ink-subtle'
+                            )}
+                          >
+                            Compact
+                          </button>
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-ink-subtle mb-1">Cards</div>
+                        <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-surface-low border border-surface-border">
+                          <button
+                            type="button"
+                            onClick={() => setCardStyle('elevated')}
+                            className={cn(
+                              'h-6 rounded-md text-[10px] font-semibold transition-all',
+                              cardStyle === 'elevated' ? 'bg-surface-card text-ink shadow-sm' : 'text-ink-subtle'
+                            )}
+                          >
+                            Soft
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setCardStyle('flat')}
+                            className={cn(
+                              'h-6 rounded-md text-[10px] font-semibold transition-all',
+                              cardStyle === 'flat' ? 'bg-surface-card text-ink shadow-sm' : 'text-ink-subtle'
+                            )}
+                          >
+                            Flat
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Notifications */}
             <Link
@@ -744,7 +967,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Workspace Content */}
-        <main className="flex-1 p-3.5 sm:p-6 pb-24 lg:pb-8 max-w-[1480px] w-full mx-auto print:p-0 print:max-w-none print:m-0">
+        <main className="erp-main flex-1 p-3.5 sm:p-6 pb-24 lg:pb-8 max-w-[1480px] w-full mx-auto print:p-0 print:max-w-none print:m-0">
           {children}
         </main>
       </div>
@@ -753,14 +976,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-surface-card/95 backdrop-blur-lg border-t border-surface-border flex items-center justify-around px-2 no-print">
         <Link
           href="/dashboard"
-          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 rounded-xl', pathname === '/dashboard' ? 'text-electric-blue' : 'text-ink-subtle')}
+          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 rounded-xl', pathname === '/dashboard' ? 'accent-text' : 'text-ink-subtle')}
         >
           <Icons.Home className="h-5 w-5" />
           Home
         </Link>
         <Link
           href="/pos"
-          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 rounded-xl', pathname.startsWith('/pos') ? 'text-electric-blue' : 'text-ink-subtle')}
+          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 rounded-xl', pathname.startsWith('/pos') ? 'accent-text' : 'text-ink-subtle')}
         >
           <Icons.ScanBarcode className="h-5 w-5" />
           Billing
@@ -774,7 +997,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </button>
         <Link
           href="/orders"
-          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 rounded-xl', pathname.startsWith('/orders') || pathname.startsWith('/jobs') ? 'text-electric-blue' : 'text-ink-subtle')}
+          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 rounded-xl', pathname.startsWith('/orders') || pathname.startsWith('/jobs') ? 'accent-text' : 'text-ink-subtle')}
         >
           <Icons.ClipboardList className="h-5 w-5" />
           Manage
