@@ -19,8 +19,12 @@ export default function FlexCalculatorPage() {
       rate: String(quote.ratePerSqFt),
       amt: String(quote.finalAmountRupees),
       material: quote.material,
+      quality: quote.quality,
       service: 'Flex Banner Printing',
-      note: quote.notesSummary,
+      plan: quote.paymentPlan,
+      adv: String(quote.advanceRupees),
+      payMode: quote.paymentMode,
+      note: quote.customNote || quote.notesSummary,
     });
     router.push(`/orders?${params.toString()}`);
   };

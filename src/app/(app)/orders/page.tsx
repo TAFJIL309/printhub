@@ -28,6 +28,7 @@ import { PRINT_ORDER_STATUSES } from '@/lib/constants';
 import { buildUpiUri, formatDateIST, formatINR, todayISOIST, toPaise } from '@/lib/format';
 import { useApp } from '@/components/providers/AppProvider';
 import { QrCodeImage } from '@/components/common/QrCodeCanvas';
+import { PrintQualityPicker } from '@/components/common/PrintQualityPicker';
 import { Badge, Button, Card, Input, Label, Modal, NumericInput, PageHeader, Select, Textarea } from '@/components/ui/primitives';
 
 interface CustomerRow {
@@ -90,11 +91,9 @@ export default function PrintOrdersPage() {
   const [designFile, setDesignFile] = useState<File | null>(null);
   const [designChargeRupees, setDesignChargeRupees] = useState(0);
   const [extraChargeRupees, setExtraChargeRupees] = useState(0);
-  const [cashAdvanceRupees, setCashAdvanceRupees] = useState(0);
-  const [upiAdvanceRupees, setUpiAdvanceRupees] = useState(0);
-  const [bankAdvanceRupees, setBankAdvanceRupees] = useState(0);
-  const [showBankInput, setShowBankInput] = useState(false);
-  const [autoBalanceSplit, setAutoBalanceSplit] = useState(true);
+  const [advanceMode, setAdvanceMode] = useState<'cash' | 'upi' | 'bank_transfer'>('cash');
+  const [advanceAmountRupees, setAdvanceAmountRupees] = useState(0);
+  const [printQuality, setPrintQuality] = useState('Star');
   const [ratePerSqFt, setRatePerSqFt] = useState(15);
   const [isAreaMode, setIsAreaMode] = useState(true);
   const [isCustomService, setIsCustomService] = useState(false);
@@ -187,8 +186,18 @@ export default function PrintOrdersPage() {
       const rateParam = Number(qs.get('rate'));
       const amt = Number(qs.get('amt'));
       const mat = qs.get('material');
+      const qual = qs.get('quality');
       const svc = qs.get('service');
       const note = qs.get('note');
+      const advParam = Number(qs.get('adv'));
+      const payModeParam = qs.get('payMode');
+      if (qual) setPrintQuality(qual);
+      if (payModeParam === 'cash' || payModeParam === 'upi' || payModeParam === 'bank_transfer') {
+        setAdvanceMode(payModeParam);
+      }
+      if (advParam >= 0 && qs.has('adv')) {
+        setAdvanceAmountRupees(amt > 0 ? Math.min(amt, advParam) : advParam);
+      }
       if (rateParam > 0) setRatePerSqFt(rateParam);
       if (w || h || qty || amt || mat || svc || note) {
         if (w > 0 && h > 0) setIsAreaMode(true);
@@ -295,50 +304,9 @@ export default function PrintOrdersPage() {
 
   const round2 = (n: number) => Math.round(n * 100) / 100;
 
-  const syncPaymentsToTotal = (newTotal: number) => {
+  const clampAdvanceToTotal = (newTotal: number) => {
     const t = round2(Math.max(0, newTotal));
-    const bank = round2(Math.min(Math.max(0, bankAdvanceRupees), t));
-    const cash = round2(Math.min(Math.max(0, cashAdvanceRupees), Math.max(0, t - bank)));
-    setBankAdvanceRupees(bank);
-    setCashAdvanceRupees(cash);
-    if (autoBalanceSplit && (cashAdvanceRupees > 0 || upiAdvanceRupees > 0 || bankAdvanceRupees > 0)) {
-      setUpiAdvanceRupees(round2(Math.max(0, t - bank - cash)));
-    } else if (upiAdvanceRupees > Math.max(0, t - bank - cash)) {
-      setUpiAdvanceRupees(round2(Math.max(0, t - bank - cash)));
-    }
-  };
-
-  const handleCashChange = (v: number) => {
-    const total = round2(Math.max(0, Number(form.orderAmountRupees || 0)));
-    const cash = round2(Math.min(total, Math.max(0, v)));
-    setCashAdvanceRupees(cash);
-    if (autoBalanceSplit) {
-      const bank = round2(Math.min(Math.max(0, bankAdvanceRupees), Math.max(0, total - cash)));
-      setBankAdvanceRupees(bank);
-      setUpiAdvanceRupees(round2(Math.max(0, total - cash - bank)));
-    }
-  };
-
-  const handleUpiChange = (v: number) => {
-    const total = round2(Math.max(0, Number(form.orderAmountRupees || 0)));
-    const upi = round2(Math.min(total, Math.max(0, v)));
-    setUpiAdvanceRupees(upi);
-    if (autoBalanceSplit) {
-      const bank = round2(Math.min(Math.max(0, bankAdvanceRupees), Math.max(0, total - upi)));
-      setBankAdvanceRupees(bank);
-      setCashAdvanceRupees(round2(Math.max(0, total - upi - bank)));
-    }
-  };
-
-  const handleBankChange = (v: number) => {
-    const total = round2(Math.max(0, Number(form.orderAmountRupees || 0)));
-    const bank = round2(Math.min(total, Math.max(0, v)));
-    setBankAdvanceRupees(bank);
-    if (autoBalanceSplit) {
-      const cashKeep = round2(Math.min(Math.max(0, cashAdvanceRupees), Math.max(0, total - bank)));
-      setCashAdvanceRupees(cashKeep);
-      setUpiAdvanceRupees(round2(Math.max(0, total - bank - cashKeep)));
-    }
+    setAdvanceAmountRupees((prev) => (prev > t ? t : Math.max(0, prev)));
   };
 
   const applyDimensionsAndRate = (
@@ -367,7 +335,7 @@ export default function PrintOrdersPage() {
       dimensions: useArea ? `${w} × ${h} ft (${totalArea} sq.ft)` : '',
       orderAmountRupees: calcTotal,
     }));
-    syncPaymentsToTotal(calcTotal);
+    clampAdvanceToTotal(calcTotal);
   };
 
   const matchedDbService = useMemo(
@@ -480,23 +448,15 @@ export default function PrintOrdersPage() {
     setDesignFile(null);
     setDesignChargeRupees(0);
     setExtraChargeRupees(0);
-    setCashAdvanceRupees(0);
-    setUpiAdvanceRupees(0);
-    setBankAdvanceRupees(0);
-    setShowBankInput(false);
+    setAdvanceAmountRupees(0);
+    setAdvanceMode('cash');
     setActiveTab('studio');
     toast({ title: `Copied ${String(o.order_number)} for repeat!`, description: 'Adjust qty/date and save.', tone: 'info' });
   };
 
-  const totalAdvanceRupees =
-    Math.max(0, cashAdvanceRupees) + Math.max(0, upiAdvanceRupees) + Math.max(0, bankAdvanceRupees);
-  const balanceDueRupees = Math.max(0, Number(form.orderAmountRupees || 0) - totalAdvanceRupees);
-  const qrDisplayAmount =
-    upiAdvanceRupees > 0
-      ? upiAdvanceRupees
-      : balanceDueRupees > 0
-      ? balanceDueRupees
-      : Number(form.orderAmountRupees || 0);
+  const totalRupeesOrder = round2(Math.max(0, Number(form.orderAmountRupees || 0)));
+  const totalAdvanceRupees = round2(Math.min(totalRupeesOrder, Math.max(0, advanceAmountRupees)));
+  const balanceDueRupees = round2(Math.max(0, totalRupeesOrder - totalAdvanceRupees));
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -506,16 +466,20 @@ export default function PrintOrdersPage() {
     }
     setSubmitting(true);
     try {
-      const advancePayments: Array<{ method: string; amountRupees: number }> = [];
-      if (cashAdvanceRupees > 0) advancePayments.push({ method: 'cash', amountRupees: cashAdvanceRupees });
-      if (upiAdvanceRupees > 0) advancePayments.push({ method: 'upi', amountRupees: upiAdvanceRupees });
-      if (bankAdvanceRupees > 0) advancePayments.push({ method: 'bank_transfer', amountRupees: bankAdvanceRupees });
+      const advancePayments: Array<{ method: string; amountRupees: number }> =
+        totalAdvanceRupees > 0 ? [{ method: advanceMode, amountRupees: totalAdvanceRupees }] : [];
 
-      const primaryMethod = upiAdvanceRupees > 0 && cashAdvanceRupees === 0 ? 'upi' : bankAdvanceRupees > 0 && cashAdvanceRupees === 0 && upiAdvanceRupees === 0 ? 'bank_transfer' : 'cash';
+      const primaryMethod = advanceMode;
       const chargeTags: string[] = [];
+      if (printQuality.trim()) chargeTags.push(`Quality: ${printQuality.trim()}`);
       if (designChargeRupees > 0) chargeTags.push(`Design ₹${designChargeRupees}`);
       if (extraChargeRupees > 0) chargeTags.push(`Extra ₹${extraChargeRupees}`);
-      const finalInstructions = [form.instructions.trim(), chargeTags.join(' · ')].filter(Boolean).join(' | ');
+      if (totalAdvanceRupees > 0 && balanceDueRupees > 0) {
+        chargeTags.push(`Adv ₹${totalAdvanceRupees} (${primaryMethod.toUpperCase()}) · Due ₹${balanceDueRupees}`);
+      } else if (totalAdvanceRupees === 0 && totalRupeesOrder > 0) {
+        chargeTags.push(`Full Due ₹${balanceDueRupees}`);
+      }
+      const finalInstructions = [chargeTags.join(' · '), form.instructions.trim()].filter(Boolean).join(' | ');
 
       const res = await fetch('/api/orders', {
         method: 'POST',
@@ -573,10 +537,8 @@ export default function PrintOrdersPage() {
       setDesignFile(null);
       setDesignChargeRupees(0);
       setExtraChargeRupees(0);
-      setCashAdvanceRupees(0);
-      setUpiAdvanceRupees(0);
-      setBankAdvanceRupees(0);
-      setShowBankInput(false);
+      setAdvanceAmountRupees(0);
+      setAdvanceMode('cash');
       setForm((prev) => ({
         ...prev,
         customerName: '',
@@ -1087,6 +1049,15 @@ export default function PrintOrdersPage() {
                   </div>
                 </div>
 
+                {/* Editable Print Quality Section (Star / Semi / Medium / Low / Customize) */}
+                <div className="rounded-2xl bg-surface-low border border-surface-border p-3.5">
+                  <PrintQualityPicker
+                    value={printQuality}
+                    onChange={setPrintQuality}
+                    label="Print Quality (Star / Semi / Medium / Low / Customize)"
+                  />
+                </div>
+
                 {/* #2 — Design File Attachment straight inside Print Order */}
                 <div className="rounded-2xl bg-surface-low border border-dashed border-surface-border p-3 flex items-center justify-between gap-3">
                   <label className="flex items-center gap-2.5 cursor-pointer min-w-0 flex-1">
@@ -1113,128 +1084,71 @@ export default function PrintOrdersPage() {
                   )}
                 </div>
 
-                {/* Payment Summary + Direct Split (Cash + UPI) + Always-Visible Dynamic UPI QR */}
+                {/* Simple Advance & Balance Due Section */}
                 <div className="rounded-2xl bg-surface-low border border-surface-border p-3.5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">
-                      Payment &amp; Split Bill (Cash + UPI)
+                      Advance &amp; Balance Due
                     </span>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setAutoBalanceSplit((s) => !s)}
-                        title="ON: Total fixed rehta hai, Cash dalte hi UPI auto-balance hota hai. OFF: Partial/Udhaar advance mode."
-                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold border transition-colors ${
-                          autoBalanceSplit
-                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
-                            : 'border-surface-border bg-surface-card text-ink-subtle'
-                        }`}
+                    <button
+                      type="button"
+                      onClick={() => setAdvanceAmountRupees(totalRupeesOrder)}
+                      className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline"
+                    >
+                      Mark Full Paid
+                    </button>
+                  </div>
+
+                  {/* Row 1: Total */}
+                  <div>
+                    <Label>Total (₹)</Label>
+                    <NumericInput
+                      required
+                      min={0}
+                      value={form.orderAmountRupees}
+                      onValueChange={(v) => {
+                        setForm((prev) => ({ ...prev, orderAmountRupees: v }));
+                        clampAdvanceToTotal(v);
+                      }}
+                      className="font-bold text-base"
+                    />
+                  </div>
+
+                  {/* Row 2: Advance + Payment Mode dropdown side-by-side */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <Label>Advance (₹)</Label>
+                      <NumericInput
+                        min={0}
+                        max={totalRupeesOrder}
+                        placeholder="0"
+                        value={advanceAmountRupees}
+                        onValueChange={(v) => setAdvanceAmountRupees(Math.min(totalRupeesOrder, Math.max(0, v)))}
+                        className="font-bold text-electric-blue"
+                      />
+                    </div>
+                    <div>
+                      <Label>Payment Mode</Label>
+                      <Select
+                        value={advanceMode}
+                        onChange={(e) => setAdvanceMode(e.target.value as 'cash' | 'upi' | 'bank_transfer')}
                       >
-                        Auto-Split: {autoBalanceSplit ? 'ON' : 'OFF'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCashAdvanceRupees(Number(form.orderAmountRupees || 0));
-                          setUpiAdvanceRupees(0);
-                          setBankAdvanceRupees(0);
-                        }}
-                        className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold border border-surface-border bg-surface-card hover:border-emerald-500/50 text-ink-muted hover:text-ink transition-colors"
-                      >
-                        Full Cash
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCashAdvanceRupees(0);
-                          setUpiAdvanceRupees(Number(form.orderAmountRupees || 0));
-                          setBankAdvanceRupees(0);
-                        }}
-                        className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold border border-surface-border bg-surface-card hover:border-cyan-500/50 text-ink-muted hover:text-ink transition-colors"
-                      >
-                        Full UPI
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const half = Math.round((Number(form.orderAmountRupees || 0) / 2) * 100) / 100;
-                          setCashAdvanceRupees(half);
-                          setUpiAdvanceRupees(Math.round((Number(form.orderAmountRupees || 0) - half) * 100) / 100);
-                          setBankAdvanceRupees(0);
-                        }}
-                        className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold border border-purple-500/35 bg-purple-500/10 text-purple hover:bg-purple-500/20 transition-colors"
-                      >
-                        50/50 Split
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowBankInput((b) => !b)}
-                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold border transition-colors ${
-                          showBankInput ? 'bg-blue-500/15 border-blue-500/40 text-electric-blue' : 'border-surface-border bg-surface-card text-ink-subtle hover:text-ink'
-                        }`}
-                      >
-                        + Bank
-                      </button>
+                        <option value="cash">Cash</option>
+                        <option value="upi">UPI</option>
+                        <option value="bank_transfer">Bank</option>
+                      </Select>
                     </div>
                   </div>
 
-                  <div className={`grid gap-2.5 ${showBankInput ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
-                    <div>
-                      <Label>Total (₹)</Label>
-                      <NumericInput
-                        required
-                        min={0}
-                        value={form.orderAmountRupees}
-                        onValueChange={(v) => {
-                          setForm((prev) => ({ ...prev, orderAmountRupees: v }));
-                          syncPaymentsToTotal(v);
-                        }}
-                        className="font-bold"
-                      />
-                    </div>
-                    <div>
-                      <Label>Cash (₹)</Label>
-                      <NumericInput
-                        min={0}
-                        max={Math.max(0, Number(form.orderAmountRupees || 0))}
-                        placeholder="0"
-                        value={cashAdvanceRupees}
-                        onValueChange={handleCashChange}
-                      />
-                    </div>
-                    <div>
-                      <Label>UPI / QR (₹)</Label>
-                      <NumericInput
-                        min={0}
-                        max={Math.max(0, Number(form.orderAmountRupees || 0))}
-                        placeholder="0"
-                        value={upiAdvanceRupees}
-                        onValueChange={handleUpiChange}
-                      />
-                    </div>
-                    {showBankInput && (
-                      <div>
-                        <Label>Bank (₹)</Label>
-                        <NumericInput
-                          min={0}
-                          max={Math.max(0, Number(form.orderAmountRupees || 0))}
-                          placeholder="0"
-                          value={bankAdvanceRupees}
-                          onValueChange={handleBankChange}
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Direct Live Dynamic UPI QR — Always Visible */}
-                  {defaultUpi ? (
+                  {/* Live Dynamic UPI QR — ONLY when UPI mode is selected and Advance > 0 */}
+                  {defaultUpi && advanceMode === 'upi' && totalAdvanceRupees > 0 ? (
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl bg-white text-slate-900 border border-slate-200">
                       <div className="shrink-0 self-center sm:self-auto">
                         <QrCodeImage
                           value={buildUpiUri({
                             upiId: defaultUpi.upi_id,
                             payeeName: defaultUpi.payee_name,
-                            amountPaise: qrDisplayAmount > 0 ? toPaise(qrDisplayAmount) : 0,
+                            amountPaise: toPaise(totalAdvanceRupees),
                             note: `Print Order ${form.customerName || ''}`.trim(),
                           })}
                           size={96}
@@ -1243,11 +1157,7 @@ export default function PrintOrdersPage() {
                       <div className="text-[11.5px] leading-snug space-y-1 flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-display font-extrabold text-sm text-slate-900">
-                            {upiAdvanceRupees > 0
-                              ? `Scan UPI: ₹${upiAdvanceRupees.toFixed(2)}`
-                              : balanceDueRupees > 0
-                              ? `Scan Balance: ₹${balanceDueRupees.toFixed(2)}`
-                              : `Scan Total: ₹${Number(form.orderAmountRupees || 0).toFixed(2)}`}
+                            Scan UPI Advance: ₹{totalAdvanceRupees.toFixed(2)}
                           </span>
                           <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
                             LIVE QR
@@ -1259,26 +1169,27 @@ export default function PrintOrdersPage() {
                         </div>
                       </div>
                     </div>
-                  ) : (
+                  ) : !defaultUpi && advanceMode === 'upi' ? (
                     <div className="rounded-xl border border-dashed border-surface-border p-2.5 text-[11px] text-ink-subtle flex items-center justify-between gap-2">
                       <span>No UPI ID configured yet for live QR code.</span>
                       <Link href="/upi-settings" className="text-electric-blue font-semibold hover:underline">
                         Add UPI ID →
                       </Link>
                     </div>
-                  )}
+                  ) : null}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-2 border-t border-surface-border">
                     <span className="text-ink-subtle">
-                      Received: <strong className="font-mono text-emerald-700 dark:text-emerald-300">₹{totalAdvanceRupees.toFixed(2)}</strong>
-                      {cashAdvanceRupees > 0 && upiAdvanceRupees > 0 ? (
+                      Advance:{' '}
+                      <strong className="font-mono text-emerald-700 dark:text-emerald-300">₹{totalAdvanceRupees.toFixed(2)}</strong>
+                      {totalAdvanceRupees > 0 && (
                         <span className="text-[11px] text-ink-subtle ml-1">
-                          (Cash ₹{cashAdvanceRupees} + UPI ₹{upiAdvanceRupees})
+                          ({advanceMode === 'bank_transfer' ? 'BANK' : advanceMode.toUpperCase()})
                         </span>
-                      ) : null}
+                      )}
                     </span>
                     <span className="text-ink-subtle">
-                      Balance Due:{' '}
+                      Balance Due{balanceDueRupees > 0 ? ' (Final Bill)' : ''}:{' '}
                       <strong className={`font-mono ${balanceDueRupees > 0 ? 'text-danger' : 'text-emerald-green'}`}>
                         ₹{balanceDueRupees.toFixed(2)}
                       </strong>
@@ -1287,12 +1198,12 @@ export default function PrintOrdersPage() {
                 </div>
 
                 <div>
-                  <Label>Design / Printing Notes</Label>
+                  <Label>Custom Note / Design &amp; Printing Instructions</Label>
                   <Textarea
                     rows={2}
                     value={form.instructions}
                     onChange={(e) => setForm((prev) => ({ ...prev, instructions: e.target.value }))}
-                    placeholder="Color, eyelets, cutting, delivery instructions..."
+                    placeholder="Kuch bhi note likhein — color, eyelets, cutting, fitting, delivery time..."
                   />
                 </div>
 

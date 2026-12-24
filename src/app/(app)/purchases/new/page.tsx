@@ -7,6 +7,7 @@ import * as XLSX from 'xlsx';
 import { useApp } from '@/components/providers/AppProvider';
 import { todayISOIST } from '@/lib/format';
 import { parsePurchaseBillFromText } from '@/lib/document-parser';
+import { preprocessImageForOcr } from '@/lib/image-preprocess';
 import { Badge, Button, Card, Input, Label, NumericInput, PageHeader, Select } from '@/components/ui/primitives';
 
 interface PurchaseRow {
@@ -104,6 +105,34 @@ export default function NewPurchasePage() {
     });
   };
 
+  const runPurchaseOcr = async (sources: Array<File | string>, label: string) => {
+    const { createWorker } = await import('tesseract.js');
+    const worker = await createWorker('eng', 1);
+    const chunks: string[] = [];
+    try {
+      for (let i = 0; i < sources.length; i++) {
+        setScanning(`${label}: deep OCR page ${i + 1}/${sources.length}...`);
+        const pass1 = await preprocessImageForOcr(sources[i], { binarize: false, minWidth: 1700, maxWidth: 2400 });
+        const r1 = await worker.recognize(pass1.dataUrl);
+        let bestText = String(r1.data?.text || '').trim();
+        let bestItems = parsePurchaseBillFromText(bestText).items;
+        if (bestItems.length === 0) {
+          const pass2 = await preprocessImageForOcr(sources[i], { binarize: true, minWidth: 1800, maxWidth: 2400 });
+          const r2 = await worker.recognize(pass2.dataUrl);
+          const text2 = String(r2.data?.text || '').trim();
+          const items2 = parsePurchaseBillFromText(text2).items;
+          if (items2.length > bestItems.length || text2.length > bestText.length + 25) {
+            bestText = text2;
+          }
+        }
+        if (bestText) chunks.push(bestText);
+      }
+    } finally {
+      await worker.terminate();
+    }
+    return chunks.join('\n').trim();
+  };
+
   const handleScanPdf = async (file: File) => {
     setScanning('Scanning PDF bill...');
     try {
@@ -112,10 +141,17 @@ export default function NewPurchasePage() {
       const res = await fetch('/api/products/extract-pdf', { method: 'POST', body: fd });
       const d = await res.json();
       if (!res.ok) return toast({ title: d.error || 'Could not read PDF', tone: 'error' });
-      const parsed = parsePurchaseBillFromText(String(d.rawText || ''));
+
+      let fullText = String(d.rawText || '');
+      const scannedPages = (d.scannedPages || []) as string[];
+      if ((d.isScannedLikely || parsePurchaseBillFromText(fullText).items.length === 0) && scannedPages.length > 0) {
+        const ocrText = await runPurchaseOcr(scannedPages, `PDF (${file.name})`);
+        fullText = [fullText, ocrText].filter(Boolean).join('\n').trim();
+      }
+      const parsed = parsePurchaseBillFromText(fullText);
       applyParsedBill(parsed, `PDF (${file.name})`);
-      if (d.isScannedLikely) {
-        toast({ title: 'Image-only PDF detected', description: 'Use Scan Photo option for scanned bills.', tone: 'warning' });
+      if (d.isScannedLikely && parsed.items.length === 0) {
+        toast({ title: 'Could not read all rows from scanned PDF', description: 'Try a sharper photo scan or fill remaining items manually.', tone: 'warning' });
       }
     } finally {
       setScanning('');
@@ -174,11 +210,10 @@ export default function NewPurchasePage() {
   };
 
   const handleScanPhoto = async (file: File) => {
-    setScanning('Reading bill photo (OCR)...');
+    setScanning('Enhancing & reading bill photo (deep OCR)...');
     try {
-      const Tesseract = await import('tesseract.js');
-      const { data } = await Tesseract.recognize(file, 'eng');
-      const parsed = parsePurchaseBillFromText(data.text || '');
+      const text = await runPurchaseOcr([file], `Photo (${file.name})`);
+      const parsed = parsePurchaseBillFromText(text);
       applyParsedBill(parsed, `Photo (${file.name})`);
     } catch {
       toast({ title: 'OCR failed. Try a clearer, well-lit bill photo.', tone: 'error' });

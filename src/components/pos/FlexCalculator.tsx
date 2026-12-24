@@ -4,7 +4,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Calculator, CheckCircle2, ClipboardList, Plus, Ruler, Save } from 'lucide-react';
 import { calculateFlexQuote, formatINR, type DimensionUnit } from '@/lib/format';
 import { useApp } from '@/components/providers/AppProvider';
-import { Button, Card, Label, NumericInput, Select } from '@/components/ui/primitives';
+import { PrintQualityPicker } from '@/components/common/PrintQualityPicker';
+import { Button, Card, Input, Label, NumericInput, Select } from '@/components/ui/primitives';
 
 export interface FlexAddItem {
   itemType: 'service';
@@ -35,6 +36,10 @@ export interface FlexOrderQuote {
   gstPercent: number;
   dimensionsText: string;
   notesSummary: string;
+  customNote: string;
+  paymentPlan: 'due' | 'advance' | 'full';
+  advanceRupees: number;
+  paymentMode: 'cash' | 'upi' | 'bank_transfer';
 }
 
 interface MaterialOption {
@@ -78,7 +83,10 @@ export function FlexCalculator({
   const [unit, setUnit] = useState<DimensionUnit>('ft');
   const [qty, setQty] = useState(2);
   const [material, setMaterial] = useState(FALLBACK_MATERIALS[1].label);
-  const [quality, setQuality] = useState('High-Res Eco Solvent (1440 DPI)');
+  const [quality, setQuality] = useState('Star');
+  const [customNote, setCustomNote] = useState('');
+  const [advanceRupees, setAdvanceRupees] = useState(0);
+  const [paymentMode, setPaymentMode] = useState<'cash' | 'upi' | 'bank_transfer'>('cash');
   const [rate, setRate] = useState(15);
   const [savingRate, setSavingRate] = useState(false);
   const [designCharges, setDesignCharges] = useState(0);
@@ -210,6 +218,10 @@ export function FlexCalculator({
     const hStr = Number(calc.heightFt.toFixed(2));
     const aStr = Number(calc.totalAreaSqFt.toFixed(2));
     const finalRupees = Number((calc.finalAmountPaise / 100).toFixed(2));
+    const safeAdvance = Math.min(finalRupees, Math.max(0, advanceRupees));
+    const derivedPlan: 'due' | 'advance' | 'full' =
+      safeAdvance <= 0 ? 'due' : safeAdvance >= finalRupees ? 'full' : 'advance';
+    const noteClean = customNote.trim();
     return {
       serviceId: selectedServiceId,
       material,
@@ -222,7 +234,11 @@ export function FlexCalculator({
       finalAmountRupees: finalRupees,
       gstPercent,
       dimensionsText: `${wStr} × ${hStr} ft (${aStr} sq.ft)`,
-      notesSummary: `${quality} · ₹${rate}/sq.ft${extras.length ? ` · ${extras.join(', ')}` : ''}`,
+      notesSummary: `Quality: ${quality} · ₹${rate}/sq.ft${extras.length ? ` · ${extras.join(', ')}` : ''}${noteClean ? ` · Note: ${noteClean}` : ''}`,
+      customNote: noteClean,
+      paymentPlan: derivedPlan,
+      advanceRupees: safeAdvance,
+      paymentMode,
     };
   }, [
     selectedServiceId,
@@ -232,6 +248,9 @@ export function FlexCalculator({
     calc.finalAmountPaise,
     material,
     quality,
+    customNote,
+    advanceRupees,
+    paymentMode,
     qty,
     rate,
     designCharges,
@@ -251,10 +270,11 @@ export function FlexCalculator({
 
   const handleAdd = () => {
     if (!onAddToCart) return;
+    const cleanNote = customNote.trim();
     onAddToCart({
       itemType: 'service',
       itemId: selectedServiceId || undefined,
-      itemName: `${material} (${calc.widthFt}×${calc.heightFt} ft × ${Math.max(1, qty)})`,
+      itemName: `${material} · ${quality} (${calc.widthFt}×${calc.heightFt} ft × ${Math.max(1, qty)})${cleanNote ? ` — ${cleanNote}` : ''}`,
       pricingUnit: 'sq_ft',
       widthFt: calc.widthFt,
       heightFt: calc.heightFt,
@@ -264,7 +284,7 @@ export function FlexCalculator({
       discountRupees: discount,
       extraChargesRupees: designCharges + eyeletCharges + pastingCharges + installationCharges + frameCharges + transportCharges,
       taxRate: gstPercent,
-      metadata: { material, quality, width, height, unit, designCharges, eyeletCharges, pastingCharges, installationCharges, frameCharges, transportCharges },
+      metadata: { material, quality, note: cleanNote, width, height, unit, designCharges, eyeletCharges, pastingCharges, installationCharges, frameCharges, transportCharges },
     });
   };
 
@@ -355,18 +375,23 @@ export function FlexCalculator({
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-          <div>
-            <Label>Print Quality</Label>
-            <Select value={quality} onChange={(e) => setQuality(e.target.value)}>
-              <option>Standard Solvent (720 DPI)</option>
-              <option>High-Res Eco Solvent (1440 DPI)</option>
-              <option>UV Flatbed Commercial</option>
-              <option>HD Indoor Photo Quality</option>
-            </Select>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div>
+        <div className="space-y-3 mt-3 pt-3 border-t border-surface-border">
+          <PrintQualityPicker
+            value={quality}
+            onChange={setQuality}
+            label="Print Quality (Star / Semi / Medium / Low / Customize)"
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-6">
+              <Label>Custom Note / Instructions (Optional)</Label>
+              <Input
+                value={customNote}
+                onChange={(e) => setCustomNote(e.target.value)}
+                placeholder="e.g. Ring/Eyelets, pasting side, glossy finish..."
+              />
+            </div>
+            <div className="sm:col-span-4">
               <Label>GST %</Label>
               <Select value={gstPercent} onChange={(e) => setGstPercent(Number(e.target.value))}>
                 <option value={0}>No GST (0%)</option>
@@ -376,7 +401,7 @@ export function FlexCalculator({
                 <option value={28}>28%</option>
               </Select>
             </div>
-            <div className="flex items-end pb-2">
+            <div className="sm:col-span-2 flex items-end pb-2.5">
               <label className="flex items-center gap-1.5 text-xs font-medium text-ink-muted cursor-pointer">
                 <input
                   type="checkbox"
@@ -384,7 +409,7 @@ export function FlexCalculator({
                   onChange={(e) => setTaxInclusive(e.target.checked)}
                   className="rounded border-surface-border accent-electric-blue"
                 />
-                Inclusive
+                Incl.
               </label>
             </div>
           </div>
@@ -489,6 +514,65 @@ export function FlexCalculator({
             <Button size="lg" className="w-full" onClick={handleAdd}>
               <Plus className="h-4 w-4" /> Add Calculated Flex Job to Bill
             </Button>
+          )}
+          {onApplyToOrder && (
+            <div className="rounded-xl bg-surface-low border border-surface-border p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-ink-subtle">Advance &amp; Balance Due</span>
+                <button
+                  type="button"
+                  onClick={() => setAdvanceRupees(orderQuote.finalAmountRupees)}
+                  className="text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline"
+                >
+                  Mark Full Paid
+                </button>
+              </div>
+              <div>
+                <Label className="text-[10.5px]">Total (₹)</Label>
+                <div className="h-9 px-3 rounded-[12px] bg-surface-card border border-surface-border flex items-center font-mono text-sm font-bold text-ink">
+                  ₹{orderQuote.finalAmountRupees.toFixed(2)}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <Label className="text-[10.5px]">Advance (₹)</Label>
+                  <NumericInput
+                    value={advanceRupees}
+                    min={0}
+                    max={orderQuote.finalAmountRupees}
+                    onValueChange={(v) => setAdvanceRupees(Math.min(orderQuote.finalAmountRupees, Math.max(0, v)))}
+                    className="h-9 text-xs font-bold text-electric-blue"
+                    placeholder="0"
+                  />
+                </div>
+                <div>
+                  <Label className="text-[10.5px]">Payment Mode</Label>
+                  <Select
+                    value={paymentMode}
+                    onChange={(e) => setPaymentMode(e.target.value as 'cash' | 'upi' | 'bank_transfer')}
+                    className="h-9 text-xs"
+                  >
+                    <option value="cash">Cash</option>
+                    <option value="upi">UPI</option>
+                    <option value="bank_transfer">Bank</option>
+                  </Select>
+                </div>
+              </div>
+              <div className="flex items-center justify-between text-[11px] pt-1 border-t border-surface-border">
+                <span className="text-ink-subtle">
+                  Advance: <strong className="font-mono text-emerald-700 dark:text-emerald-300">₹{orderQuote.advanceRupees.toFixed(2)}</strong>
+                  {orderQuote.advanceRupees > 0 && (
+                    <span className="ml-1">({paymentMode === 'bank_transfer' ? 'BANK' : paymentMode.toUpperCase()})</span>
+                  )}
+                </span>
+                <span className="text-ink-subtle">
+                  Balance Due:{' '}
+                  <strong className={`font-mono ${Math.max(0, orderQuote.finalAmountRupees - orderQuote.advanceRupees) > 0 ? 'text-danger' : 'text-emerald-green'}`}>
+                    ₹{Math.max(0, orderQuote.finalAmountRupees - orderQuote.advanceRupees).toFixed(2)}
+                  </strong>
+                </span>
+              </div>
+            </div>
           )}
           {onApplyToOrder && (
             <Button
