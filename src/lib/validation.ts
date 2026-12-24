@@ -173,6 +173,7 @@ export const purchaseSchema = z.object({
   paidRupees: z.number().nonnegative().default(0),
   paymentMode: z.string().default('credit'),
   status: z.enum(['pending_receipt', 'partial', 'received']).default('received'),
+  billFileUrl: z.string().max(600).nullable().optional(),
   notes: z.string().max(500).optional(),
   items: z.array(
     z.object({

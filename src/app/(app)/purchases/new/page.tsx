@@ -37,6 +37,7 @@ export default function NewPurchasePage() {
   const [items, setItems] = useState<PurchaseRow[]>([]);
   const [scanning, setScanning] = useState<string>('');
   const [scanSummary, setScanSummary] = useState<string>('');
+  const [billFileUrl, setBillFileUrl] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -133,13 +134,27 @@ export default function NewPurchasePage() {
     return chunks.join('\n').trim();
   };
 
-  const handleScanPdf = async (file: File) => {
-    setScanning('Scanning PDF bill...');
+  const uploadBillCopy = async (file: File) => {
     try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const r = await fetch('/api/purchases/bill-file', { method: 'POST', body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && d.url) setBillFileUrl(d.url);
+    } catch {
+      // non-fatal
+    }
+  };
+
+  const handleScanPdf = async (file: File) => {
+    setScanning('Uploading bill copy & scanning PDF bill...');
+    try {
+      const billPromise = uploadBillCopy(file);
       const fd = new FormData();
       fd.append('file', file);
       const res = await fetch('/api/products/extract-pdf', { method: 'POST', body: fd });
       const d = await res.json();
+      await billPromise;
       if (!res.ok) return toast({ title: d.error || 'Could not read PDF', tone: 'error' });
 
       let fullText = String(d.rawText || '');
@@ -210,9 +225,11 @@ export default function NewPurchasePage() {
   };
 
   const handleScanPhoto = async (file: File) => {
-    setScanning('Enhancing & reading bill photo (deep OCR)...');
+    setScanning('Uploading bill copy & running deep OCR...');
     try {
+      const billPromise = uploadBillCopy(file);
       const text = await runPurchaseOcr([file], `Photo (${file.name})`);
+      await billPromise;
       const parsed = parsePurchaseBillFromText(text);
       applyParsedBill(parsed, `Photo (${file.name})`);
     } catch {
@@ -245,6 +262,7 @@ export default function NewPurchasePage() {
           paidRupees,
           paymentMode,
           status: 'received',
+          billFileUrl: billFileUrl || null,
           items: items.map((x) => ({ ...x, discountRupees: 0 })),
         }),
       });

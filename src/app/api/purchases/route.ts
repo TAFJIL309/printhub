@@ -7,18 +7,35 @@ import { receivePurchaseAtomic } from '@/lib/db/transactions';
 import { toPaise, todayISOIST } from '@/lib/format';
 import { getErrorMessage } from '@/lib/http';
 
-export async function GET() {
+export async function GET(req: Request) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
   const db = getAsyncDb(auth.user.workspaceMode);
+  const url = new URL(req.url);
+  const singleId = url.searchParams.get('id');
+  const supplierFilter = url.searchParams.get('supplierId');
+
+  if (singleId) {
+    const pur = await db
+      .prepare('SELECT id, invoice_number, bill_file_url FROM purchases WHERE id = ? AND business_id = ? LIMIT 1')
+      .get(singleId, auth.user.businessId);
+    if (!pur) return NextResponse.json({ error: 'Purchase not found' }, { status: 404 });
+    const items = await db
+      .prepare('SELECT * FROM purchase_items WHERE purchase_id = ? ORDER BY id ASC')
+      .all(singleId);
+    return NextResponse.json({ purchase: pur, items });
+  }
+
   const [purchases, purchaseOrders, returns] = await Promise.all([
     db
       .prepare(
-        `SELECT p.*, s.name AS supplier_name, b.name AS branch_name
+        `SELECT p.*, s.name AS supplier_name, s.mobile AS supplier_mobile, b.name AS branch_name,
+                (SELECT COUNT(*) FROM purchase_items pi WHERE pi.purchase_id = p.id) AS item_count
          FROM purchases p JOIN suppliers s ON s.id = p.supplier_id JOIN branches b ON b.id = p.branch_id
-         WHERE p.business_id = ? ORDER BY p.purchase_date DESC, p.created_at DESC LIMIT 100`
+         WHERE p.business_id = ? ${supplierFilter ? 'AND p.supplier_id = ?' : ''}
+         ORDER BY p.purchase_date DESC, p.created_at DESC LIMIT 200`
       )
-      .all(auth.user.businessId),
+      .all(...(supplierFilter ? [auth.user.businessId, supplierFilter] : [auth.user.businessId])),
     db
       .prepare(
         `SELECT po.*, s.name AS supplier_name, b.name AS branch_name
@@ -116,7 +133,14 @@ export async function POST(req: Request) {
       if (foundSup) {
         resolvedSupplierId = foundSup.id;
       } else {
-        const sCount = Number((await db.prepare('SELECT COUNT(*) AS c FROM suppliers WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
+        const existingSups = await db
+          .prepare('SELECT supplier_code FROM suppliers WHERE business_id = ?')
+          .all<{ supplier_code: string }>(auth.user.businessId);
+        let maxSupSeq = 0;
+        for (const r of existingSups) {
+          const m = /^SUP-(\d+)$/i.exec(String(r.supplier_code || '').trim());
+          if (m) maxSupSeq = Math.max(maxSupSeq, Number(m[1]));
+        }
         resolvedSupplierId = crypto.randomUUID();
         await db
           .prepare(
@@ -126,8 +150,8 @@ export async function POST(req: Request) {
           .run(
             resolvedSupplierId,
             auth.user.businessId,
-            `SUP-${String(sCount + 1).padStart(3, '0')}`,
-            supName || `Supplier ${supMobile || sCount + 1}`,
+            `SUP-${String(maxSupSeq + 1).padStart(3, '0')}`,
+            supName || `Supplier ${supMobile || maxSupSeq + 1}`,
             supName || null,
             supMobile || null,
             supMobile || null,
@@ -180,14 +204,18 @@ export async function POST(req: Request) {
             const sku = String(it.sku || `SKU-${Date.now().toString().slice(-5)}-${i + 1}`);
             const barcode = `PH${Date.now().toString().slice(-7)}${i}`;
             const costP = toPaise(unitCost);
-            const sellP = Math.max(costP, toPaise(Math.round(unitCost * 1.2)));
+            const customSell = Number(it.sellingPriceRupees || 0);
+            const customMrp = Number(it.mrpRupees || 0);
+            const sellP = customSell > 0 ? toPaise(customSell) : Math.max(costP, toPaise(Math.round(unitCost * 1.2)));
+            const mrpP = customMrp > 0 ? toPaise(customMrp) : sellP;
+            const hsnCode = String(it.hsnCode || '').trim() || null;
             // opening_stock = 0 so receivePurchaseAtomic adds the exact purchased qty once
             await db
               .prepare(
-                `INSERT INTO products (id, business_id, supplier_id, sku, barcode, name, purchase_price_paise, cost_price_paise, mrp_paise, selling_price_paise, wholesale_price_paise, opening_stock, min_stock, max_stock, unit, gst_rate, is_active)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 5, 200, ?, ?, 1)`
+                `INSERT INTO products (id, business_id, supplier_id, sku, barcode, name, hsn_code, purchase_price_paise, cost_price_paise, mrp_paise, selling_price_paise, wholesale_price_paise, opening_stock, min_stock, max_stock, unit, gst_rate, is_active)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 5, 200, ?, ?, 1)`
               )
-              .run(itemId, auth.user.businessId, resolvedSupplierId || null, sku, barcode, itemName, costP, costP, sellP, sellP, costP, unit, taxRate);
+              .run(itemId, auth.user.businessId, resolvedSupplierId || null, sku, barcode, itemName, hsnCode, costP, costP, mrpP, sellP, costP, unit, taxRate);
             await db
               .prepare("INSERT INTO inventory (id, business_id, branch_id, item_type, item_id, qty_on_hand, avg_cost_paise) VALUES (?, ?, ?, 'product', ?, 0, ?)")
               .run(crypto.randomUUID(), auth.user.businessId, branchId, itemId, costP);

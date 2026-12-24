@@ -3,25 +3,85 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft } from 'lucide-react';
-import { formatDateTimeIST, formatINR } from '@/lib/format';
+import { ArrowLeft, Download, ExternalLink, Eye, X } from 'lucide-react';
+import { formatDateIST, formatDateTimeIST, formatINR } from '@/lib/format';
 import { Badge, Button, Card, PageHeader } from '@/components/ui/primitives';
 
 export default function SupplierLedgerPage() {
   const params = useParams<{ id: string }>();
   const [data, setData] = useState<Record<string, unknown> | null>(null);
-  useEffect(() => { fetch(`/api/suppliers?id=${params.id}`).then((r) => r.json()).then(setData); }, [params.id]);
+  const [bills, setBills] = useState<Array<Record<string, unknown>>>([]);
+  const [previewBill, setPreviewBill] = useState<{ url: string; invoiceNumber: string } | null>(null);
+
+  useEffect(() => {
+    Promise.all([
+      fetch(`/api/suppliers?id=${params.id}`).then((r) => r.json()),
+      fetch(`/api/purchases?supplierId=${encodeURIComponent(params.id)}`).then((r) => r.json()),
+    ]).then(([supData, purData]) => {
+      setData(supData);
+      setBills(purData.purchases || []);
+    });
+  }, [params.id]);
+
   if (!data?.supplier) return <div className="py-12 text-center text-sm text-ink-subtle">Loading supplier ledger...</div>;
   const s = data.supplier as Record<string, unknown>;
   const ledger = (data.ledger as Array<Record<string, unknown>>) || [];
+  const isPdfUrl = (url: string) => /\.pdf(\?|$)/i.test(url);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 pb-20">
       <PageHeader
         title={`${s.name} — Supplier Ledger`}
         subtitle={`Payable Balance: ${formatINR(Number(s.outstanding_paise))} · ${s.company_name || ''}`}
-        actions={<Link href="/suppliers"><Button variant="outline" size="sm"><ArrowLeft className="h-3.5 w-3.5" /> Back</Button></Link>}
+        actions={
+          <div className="flex gap-2">
+            <Link href="/inventory/import"><Button variant="emerald" size="sm">Upload Bill</Button></Link>
+            <Link href="/suppliers"><Button variant="outline" size="sm"><ArrowLeft className="h-3.5 w-3.5" /> Back</Button></Link>
+          </div>
+        }
       />
+
+      {bills.length > 0 && (
+        <Card className="p-4 space-y-3">
+          <div className="text-xs font-bold uppercase tracking-wider text-ink-subtle">
+            Purchase Bills &amp; Uploaded Bill Copies ({bills.length})
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {bills.map((b) => {
+              const billUrl = b.bill_file_url ? String(b.bill_file_url) : '';
+              return (
+                <div key={String(b.id)} className="rounded-xl bg-surface-low border border-surface-border p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-bold text-xs text-electric-blue">{String(b.invoice_number)}</span>
+                    <span className="text-[11px] text-ink-subtle">{formatDateIST(String(b.purchase_date))}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-mono font-bold text-ink">{formatINR(Number(b.total_paise || 0))}</span>
+                    {Number(b.due_paise || 0) > 0 ? (
+                      <Badge tone="red">Due {formatINR(Number(b.due_paise))}</Badge>
+                    ) : (
+                      <Badge tone="green">Paid</Badge>
+                    )}
+                  </div>
+                  {billUrl ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full h-7 text-[11px]"
+                      onClick={() => setPreviewBill({ url: billUrl, invoiceNumber: String(b.invoice_number) })}
+                    >
+                      <Eye className="h-3 w-3" /> View Bill Copy
+                    </Button>
+                  ) : (
+                    <div className="text-[10.5px] text-ink-subtle">No bill copy attached</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
       <Card className="overflow-hidden">
         <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm">
@@ -60,6 +120,30 @@ export default function SupplierLedgerPage() {
           ))}
         </div>
       </Card>
+
+      {previewBill && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6">
+          <div className="bg-surface-card border border-surface-border rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-surface-border">
+              <div className="font-display font-bold text-sm text-ink truncate">Bill Copy: {previewBill.invoiceNumber}</div>
+              <div className="flex items-center gap-1.5">
+                <a href={previewBill.url} target="_blank" rel="noreferrer"><Button size="sm" variant="outline"><ExternalLink className="h-3.5 w-3.5" /> Open</Button></a>
+                <a href={`${previewBill.url}&download=1`}><Button size="sm" variant="emerald"><Download className="h-3.5 w-3.5" /> Download</Button></a>
+                <button type="button" onClick={() => setPreviewBill(null)} className="h-8 w-8 rounded-lg border border-surface-border flex items-center justify-center text-ink-muted hover:text-ink">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto bg-slate-100 dark:bg-slate-900 p-3 flex items-center justify-center min-h-[400px]">
+              {isPdfUrl(previewBill.url) ? (
+                <iframe src={previewBill.url} title={`Bill ${previewBill.invoiceNumber}`} className="w-full h-[72vh] rounded-lg border border-surface-border bg-white" />
+              ) : (
+                <img src={previewBill.url} alt={`Bill ${previewBill.invoiceNumber}`} className="max-w-full max-h-[75vh] object-contain rounded-lg shadow" />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

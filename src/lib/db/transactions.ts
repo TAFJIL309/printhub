@@ -611,6 +611,7 @@ export async function receivePurchaseAtomic(
     paidRupees: number;
     paymentMode: string;
     status: 'pending_receipt' | 'partial' | 'received';
+    billFileUrl?: string | null;
     notes?: string;
     userId: string;
     userName: string;
@@ -652,8 +653,8 @@ export async function receivePurchaseAtomic(
         `INSERT INTO purchases (
           id, business_id, branch_id, supplier_id, invoice_number, purchase_date,
           subtotal_paise, discount_paise, tax_paise, transport_paise, other_charges_paise,
-          total_paise, paid_paise, due_paise, payment_mode, status, notes, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          total_paise, paid_paise, due_paise, payment_mode, status, bill_file_url, notes, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         purchaseId,
@@ -672,6 +673,7 @@ export async function receivePurchaseAtomic(
         duePaise,
         params.paymentMode,
         params.status,
+        params.billFileUrl ?? null,
         params.notes ?? null,
         params.userId
       );
