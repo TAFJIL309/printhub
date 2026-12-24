@@ -75,13 +75,17 @@ function isNoiseLine(line: string): boolean {
   if (l.length < 3) return true;
   if (/^[\d\s\-_/.,:|()#*+=]+$/.test(l)) return true; // pure numbers/punctuation
   if (
-    /^(tax\s*invoice|invoice|bill\s*of\s*supply|cash\s*memo|credit\s*memo|debit\s*note|estimate|quotation|challan|original\s*for|duplicate\s*for|triplicate|buyer'?s?\s*order|dispatch|delivery\s*note|supplier|vendor|sold\s*by|bill\s*to|ship\s*to|consignee|date|dated|gstin|pan\s*no|cin\s*no|state\s*code|place\s*of\s*supply|reverse\s*charge|vehicle|transport|e-?way|irn|ack\s*no|terms|declaration|jurisdiction|subject\s*to|bank\s*name|a\/c|account|branch|ifsc|swift|upi|authorized|authorised|signatory|signature|for\s+[a-z\s]+$|thank\s*you|visit\s*again|powered\s*by|computer\s*generated|page\s*\d|sub\s*total|subtotal|grand\s*total|net\s*total|gross\s*total|bill\s*total|total\s*(?:amount|tax|gst|qty|value|payable|inr|rs|:|\|)|cgst|sgst|igst|utgst|cess|round\s*off|rounding|taxable\s*(?:value|amt)|amount\s*(?:in\s*words|chargeable)|rupees\s+|phone|mob|mobile|tel|email|web|www\.|http|hsn\/?sac\s*summary)/i.test(
+    /^(tax\s*invoice|invoice|bill\s*of\s*supply|cash\s*memo|credit\s*memo|debit\s*note|estimate|quotation|challan|original\s*for|duplicate\s*for|triplicate|buyer'?s?\s*(?:order|ref)|other\s*ref|supplier'?s?\s*ref|reference\s*no|ref\.?\s*no|order\s*(?:no|date)|challan\s*(?:no|date)|dispatch(?:ed)?\s*(?:doc|through|via|by)?|destination|motor\s*vehicle|bill\s*of\s*lading|lr[\s/-]*rr|mode\s*\/\s*terms|terms\s*of\s*(?:delivery|payment)|delivery\s*(?:note|date|terms|address)|due\s*(?:on|date|by|days|amt|amount|balance)?\b|payment\s*(?:due|terms|mode|details|method)|balance\s*(?:due|amt|amount|payable|b\/f|c\/f)?|opening\s*bal|closing\s*bal|previous\s*bal|current\s*bal|net\s*payable|amount\s*payable|amount\s*paid|cash\s*received|change\s*return|advance\s*paid|discount|freight|shipping|packing|forwarding|loading|unloading|tcs|tds|supplier|vendor|sold\s*by|bill\s*to|ship\s*to|consignee|date\b|dated\b|gstin|pan\s*no|cin\s*no|state\s*code|place\s*of\s*supply|reverse\s*charge|vehicle|transport|e-?way|irn|ack\s*no|terms|declaration|jurisdiction|subject\s*to|bank\s*name|a\/c|account|branch|ifsc|swift|upi|authorized|authorised|signatory|signature|for\s+[a-z\s]+$|thank\s*you|visit\s*again|powered\s*by|computer\s*generated|page\s*\d|sub\s*total|subtotal|grand\s*total|net\s*total|gross\s*total|bill\s*total|total\s*(?:amount|tax|gst|qty|value|payable|inr|rs|:|\|)|tax\s*amount|total\s*tax|gst\s*amount|cgst|sgst|igst|utgst|vat\b|cess|round\s*off|rounding|taxable\s*(?:value|amt)|amount\s*(?:in\s*words|chargeable)|rupees\s+|phone|mob|mobile|tel|email|web|www\.|http|hsn\/?sac\s*summary)/i.test(
       l
     )
   ) {
     return true;
   }
   if (/^(sr\.?\s*no|sl\.?\s*no|s\.?\s*no|item\s*(?:name|code|desc)|description|particulars|product\s*name|goods|hsn|sac)\b/i.test(l) && /(qty|rate|price|amount|amt|unit|tax|gst)/i.test(l)) {
+    return true;
+  }
+  // Skip standalone invoice metadata phrases anywhere on the line (e.g. "Inv No: 12 Due On: 24-12-2026")
+  if (/\b(due\s*on|due\s*date|terms\s*of\s*delivery|terms\s*of\s*payment|mode\/terms|buyer'?s?\s*order|other\s*references?|dispatched\s*through|bill\s*of\s*lading|motor\s*vehicle\s*no|gstin\/uin|e\.?\s*&\s*o\.?\s*e)\b/i.test(l)) {
     return true;
   }
   // Skip standalone GSTIN / email / phone lines
@@ -391,8 +395,11 @@ export function parseProductsFromText(rawText: string): ExtractedProductRow[] {
       const hasCurrencyOrDecimal = /[₹.]|rs\.?|\/-/i.test(rawTok);
       if (!hasCurrencyOrDecimal && n >= 2020 && n <= 2035 && Number.isInteger(n)) return false;
       if (!hasCurrencyOrDecimal && rawTok.replace(/,/g, '').length >= 6 && Number.isInteger(n)) return false;
-      // Must have at least 2 words or a clear separator/currency sign in the line
-      return namePart.split(/\s+/).length >= 1 && /[A-Za-z]{3,}/.test(namePart) && !/(pin|code|ph|mob|gst|no|inv|bill|page|date|year|id|sku|hsn|sac|tel|ext)\b/i.test(namePart.split(/\s+/).slice(-1)[0]);
+      // Must not be an invoice header/footer word like "Due On", "Dated", "Invoice", "Balance"
+      if (/\b(due|dated|terms|balance|payable|invoice|order|ref|delivery|gst|cgst|sgst|igst|tax|total|subtotal|round\s*off|advance|paid|discount|amount|rupees|cash|upi|bank|neft|rtgs|cheque|challan|lading|vehicle|destination|dispatch|address|state|code|pin|mobile|phone|email|branch|ifsc|account|on)\b/i.test(namePart)) {
+        return false;
+      }
+      return namePart.split(/\s+/).length >= 1 && /[A-Za-z]{3,}/.test(namePart);
     })();
 
     if (namePart.length >= 2 && /[A-Za-z]{2,}/.test(namePart) && (numTokens.length >= 2 || isLikelySinglePriceLine)) {

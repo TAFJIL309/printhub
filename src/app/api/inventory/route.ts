@@ -18,7 +18,7 @@ export async function GET(req: Request) {
        FROM inventory i
        JOIN products p ON p.id = i.item_id
        JOIN branches b ON b.id = i.branch_id
-       WHERE i.business_id = ? AND i.item_type = 'product' ${branchId ? 'AND i.branch_id = ?' : ''}
+       WHERE i.business_id = ? AND i.item_type = 'product' AND p.deleted_at IS NULL ${branchId ? 'AND i.branch_id = ?' : ''}
        ORDER BY i.qty_on_hand ASC`
     )
     .all(...(branchId ? [auth.user.businessId, branchId] : [auth.user.businessId]));

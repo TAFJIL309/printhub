@@ -34,10 +34,19 @@ interface SupplierOption {
   gstin?: string | null;
 }
 
+interface ExistingProductInfo {
+  id: string;
+  name: string;
+  sku: string;
+  current_stock: number;
+}
+
 export default function PhotoPdfImportPage() {
   const { branches, selectedBranchId, user, toast } = useApp();
   const [branchId, setBranchId] = useState(selectedBranchId || user?.defaultBranchId || '');
   const [suppliers, setSuppliers] = useState<SupplierOption[]>([]);
+  const [existingProducts, setExistingProducts] = useState<ExistingProductInfo[]>([]);
+  const [rowActions, setRowActions] = useState<Record<number, 'add' | 'skip'>>({});
   const [tab, setTab] = useState<'pdf' | 'photo' | 'csv' | 'text'>('pdf');
   const [busy, setBusy] = useState(false);
   const [progressMsg, setProgressMsg] = useState('');
@@ -78,18 +87,61 @@ export default function PhotoPdfImportPage() {
     if (!branchId && branches[0]) setBranchId(branches[0].id);
   }, [branches, branchId]);
 
-  const loadSuppliers = () => {
+  const loadCatalog = () => {
     fetch('/api/suppliers')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.suppliers) setSuppliers(d.suppliers);
       })
       .catch(() => undefined);
+    fetch('/api/products')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.products)) {
+          setExistingProducts(
+            d.products.map((p: Record<string, unknown>) => ({
+              id: String(p.id),
+              name: String(p.name || ''),
+              sku: String(p.sku || ''),
+              current_stock: Number(p.current_stock || 0),
+            }))
+          );
+        }
+      })
+      .catch(() => undefined);
   };
 
   useEffect(() => {
-    loadSuppliers();
+    loadCatalog();
   }, []);
+
+  const findExistingMatch = (r: ExtractedProductRow): ExistingProductInfo | null => {
+    const nm = r.name.trim().toLowerCase();
+    const sk = r.sku.trim().toLowerCase();
+    return (
+      existingProducts.find(
+        (p) => (nm && p.name.trim().toLowerCase() === nm) || (sk && !sk.startsWith('imp-') && p.sku.trim().toLowerCase() === sk)
+      ) || null
+    );
+  };
+
+  const removeRow = (removeIdx: number) => {
+    setRows((prev) => prev.filter((_, i) => i !== removeIdx));
+    setRowActions((prev) => {
+      const next: Record<number, 'add' | 'skip'> = {};
+      Object.entries(prev).forEach(([k, v]) => {
+        const i = Number(k);
+        if (i < removeIdx) next[i] = v;
+        else if (i > removeIdx) next[i - 1] = v;
+      });
+      return next;
+    });
+  };
+
+  const activeRows = rows.filter((_, idx) => (rowActions[idx] || 'add') !== 'skip');
+  const duplicateRowIndices = rows
+    .map((r, idx) => (findExistingMatch(r) ? idx : -1))
+    .filter((i) => i >= 0);
 
   const uploadOriginalBillCopy = async (file: File): Promise<string | null> => {
     try {
@@ -229,10 +281,11 @@ export default function PhotoPdfImportPage() {
       items: cleanRows,
     });
     setRows([]);
+    setRowActions({});
     setRawText('');
     setPaidRupees(0);
     setPaymentMode('credit');
-    loadSuppliers();
+    loadCatalog();
     toast({
       title: 'Purchase, Bill Copy & Inventory Saved!',
       description: `Bill ${finalInvNo} · ${supDisplay} · ${cleanRows.length} item(s) updated in stock.`,
@@ -277,7 +330,9 @@ export default function PhotoPdfImportPage() {
       items: cleanRows,
     });
     setRows([]);
+    setRowActions({});
     setRawText('');
+    loadCatalog();
     toast({
       title: 'Inventory Stock Updated!',
       description: `New: ${d.imported} · Stock increased: ${d.updated}`,
@@ -338,6 +393,7 @@ export default function PhotoPdfImportPage() {
   ) => {
     const meta = applySupplierMetaFromText(billData);
     setRows(billData.items);
+    setRowActions({});
 
     if (instantAutoSave && billData.items.length > 0) {
       setProgressMsg('Auto-saving Purchase, Bill Copy & Inventory...');
@@ -563,11 +619,12 @@ export default function PhotoPdfImportPage() {
     }
     applySupplierMetaFromText(billData);
     setRows(billData.items);
+    setRowActions({});
     setNotice('');
     toast({ title: `Parsed ${billData.items.length} item(s) + bill details!`, tone: 'success' });
   };
 
-  const estimatedTotal = rows.reduce((s, r) => s + r.qty * r.purchasePrice * (1 + (r.gstRate || 0) / 100), 0);
+  const estimatedTotal = activeRows.reduce((s, r) => s + r.qty * r.purchasePrice * (1 + (r.gstRate || 0) / 100), 0);
   const estimatedDue = Math.max(0, estimatedTotal - Math.max(0, paidRupees));
 
   return (
@@ -876,16 +933,57 @@ export default function PhotoPdfImportPage() {
           {/* Items Table */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-display font-bold text-base text-ink">Review &amp; Edit Extracted Products ({rows.length})</h3>
-              <p className="text-xs text-ink-subtle">Inventory me sirf items &amp; stock cleanly add/update honge.</p>
+              <h3 className="font-display font-bold text-base text-ink">
+                Review &amp; Edit Extracted Products ({activeRows.length}/{rows.length} selected)
+              </h3>
+              <p className="text-xs text-ink-subtle">
+                Duplicate items par choose karein: <strong>Add Qty</strong> ya <strong>Skip</strong>.
+              </p>
             </div>
-            <Badge tone="green">Ready to Save</Badge>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {duplicateRowIndices.length > 0 && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-[11px] border-amber-500/40 text-amber-700 dark:text-amber-300"
+                    onClick={() =>
+                      setRowActions((prev) => {
+                        const next = { ...prev };
+                        duplicateRowIndices.forEach((i) => { next[i] = 'skip'; });
+                        return next;
+                      })
+                    }
+                  >
+                    Skip All Duplicates ({duplicateRowIndices.length})
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 text-[11px] border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+                    onClick={() =>
+                      setRowActions((prev) => {
+                        const next = { ...prev };
+                        duplicateRowIndices.forEach((i) => { next[i] = 'add'; });
+                        return next;
+                      })
+                    }
+                  >
+                    Add All Duplicates
+                  </Button>
+                </>
+              )}
+              <Badge tone="green">Ready to Save</Badge>
+            </div>
           </div>
 
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-surface-low border-b border-surface-border uppercase text-ink-subtle">
                 <tr>
+                  <th className="py-2.5 px-2 text-left">Action</th>
                   <th className="py-2.5 px-2 text-left">SKU</th>
                   <th className="py-2.5 px-2 text-left">Product Name *</th>
                   <th className="py-2.5 px-2 text-left">HSN</th>
@@ -899,41 +997,101 @@ export default function PhotoPdfImportPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
-                {rows.map((r, idx) => (
-                  <tr key={idx}>
-                    <td className="py-2 px-1"><Input className="h-8 text-xs font-mono w-28" value={r.sku} onChange={(e) => { const n = [...rows]; n[idx].sku = e.target.value; setRows(n); }} /></td>
-                    <td className="py-2 px-1">
-                      <Input className="h-8 text-xs min-w-[180px]" value={r.name} onChange={(e) => { const n = [...rows]; n[idx].name = e.target.value; setRows(n); }} />
-                      {r.category && <div className="text-[10px] text-ink-subtle mt-0.5 pl-1">{r.category}</div>}
-                    </td>
-                    <td className="py-2 px-1"><Input className="h-8 text-xs font-mono w-20" placeholder="HSN" value={r.hsnCode || ''} onChange={(e) => { const n = [...rows]; n[idx].hsnCode = e.target.value; setRows(n); }} /></td>
-                    <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-20 text-right" value={r.qty} onValueChange={(v) => { const n = [...rows]; n[idx].qty = v; setRows(n); }} /></td>
-                    <td className="py-2 px-1"><Input className="h-8 text-xs w-16" value={r.unit} onChange={(e) => { const n = [...rows]; n[idx].unit = e.target.value; setRows(n); }} /></td>
-                    <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-20 text-right" value={r.purchasePrice} onValueChange={(v) => { const n = [...rows]; n[idx].purchasePrice = v; setRows(n); }} /></td>
-                    <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-20 text-right" value={r.sellingPrice} onValueChange={(v) => { const n = [...rows]; n[idx].sellingPrice = v; setRows(n); }} /></td>
-                    <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-20 text-right" value={r.mrp} onValueChange={(v) => { const n = [...rows]; n[idx].mrp = v; setRows(n); }} /></td>
-                    <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-14 text-center" value={r.gstRate} onValueChange={(v) => { const n = [...rows]; n[idx].gstRate = v; setRows(n); }} /></td>
-                    <td className="py-2 px-1 text-right"><Button size="icon" variant="ghost" onClick={() => setRows(rows.filter((_, i) => i !== idx))}><Trash2 className="h-3.5 w-3.5 text-danger" /></Button></td>
-                  </tr>
-                ))}
+                {rows.map((r, idx) => {
+                  const existing = findExistingMatch(r);
+                  const skipped = (rowActions[idx] || 'add') === 'skip';
+                  return (
+                    <tr key={idx} className={skipped ? 'opacity-45 bg-surface-low/40' : ''}>
+                      <td className="py-2 px-1 whitespace-nowrap">
+                        <div className="inline-flex rounded-full border border-surface-border bg-surface-low p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setRowActions((p) => ({ ...p, [idx]: 'add' }))}
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${!skipped ? 'bg-emerald-600 text-white' : 'text-ink-subtle'}`}
+                          >
+                            {existing ? 'Add Qty' : 'Add'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRowActions((p) => ({ ...p, [idx]: 'skip' }))}
+                            className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold ${skipped ? 'bg-slate-600 text-white' : 'text-ink-subtle'}`}
+                          >
+                            Skip
+                          </button>
+                        </div>
+                      </td>
+                      <td className="py-2 px-1"><Input className="h-8 text-xs font-mono w-24" value={r.sku} onChange={(e) => { const n = [...rows]; n[idx].sku = e.target.value; setRows(n); }} /></td>
+                      <td className="py-2 px-1">
+                        <Input className="h-8 text-xs min-w-[175px]" value={r.name} onChange={(e) => { const n = [...rows]; n[idx].name = e.target.value; setRows(n); }} />
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5 pl-1">
+                          {existing ? (
+                            <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                              Already Exists (Stock: {existing.current_stock})
+                            </span>
+                          ) : (
+                            <span className="text-[10px] font-semibold text-electric-blue">New Item</span>
+                          )}
+                          {r.category && <span className="text-[10px] text-ink-subtle">· {r.category}</span>}
+                        </div>
+                      </td>
+                      <td className="py-2 px-1"><Input className="h-8 text-xs font-mono w-20" placeholder="HSN" value={r.hsnCode || ''} onChange={(e) => { const n = [...rows]; n[idx].hsnCode = e.target.value; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-16 text-right" value={r.qty} onValueChange={(v) => { const n = [...rows]; n[idx].qty = v; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><Input className="h-8 text-xs w-14" value={r.unit} onChange={(e) => { const n = [...rows]; n[idx].unit = e.target.value; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-20 text-right" value={r.purchasePrice} onValueChange={(v) => { const n = [...rows]; n[idx].purchasePrice = v; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-20 text-right" value={r.sellingPrice} onValueChange={(v) => { const n = [...rows]; n[idx].sellingPrice = v; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-20 text-right" value={r.mrp} onValueChange={(v) => { const n = [...rows]; n[idx].mrp = v; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-12 text-center" value={r.gstRate} onValueChange={(v) => { const n = [...rows]; n[idx].gstRate = v; setRows(n); }} /></td>
+                      <td className="py-2 px-1 text-right"><Button size="icon" variant="ghost" onClick={() => removeRow(idx)}><Trash2 className="h-3.5 w-3.5 text-danger" /></Button></td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
 
           <div className="md:hidden space-y-3">
-            {rows.map((r, idx) => (
-              <div key={idx} className="p-3 rounded-xl bg-surface-low border border-surface-border space-y-2">
-                <div className="flex gap-2">
-                  <Input className="h-9 text-xs flex-1" placeholder="Product Name" value={r.name} onChange={(e) => { const n = [...rows]; n[idx].name = e.target.value; setRows(n); }} />
-                  <Button size="icon" variant="ghost" onClick={() => setRows(rows.filter((_, i) => i !== idx))}><Trash2 className="h-4 w-4 text-danger" /></Button>
+            {rows.map((r, idx) => {
+              const existing = findExistingMatch(r);
+              const skipped = (rowActions[idx] || 'add') === 'skip';
+              return (
+                <div key={idx} className={`p-3 rounded-xl bg-surface-low border border-surface-border space-y-2 ${skipped ? 'opacity-50' : ''}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    {existing ? (
+                      <span className="text-[10.5px] font-bold text-amber-700 dark:text-amber-300">
+                        Already Exists (Stock: {existing.current_stock})
+                      </span>
+                    ) : (
+                      <span className="text-[10.5px] font-semibold text-electric-blue">New Item</span>
+                    )}
+                    <div className="inline-flex rounded-full border border-surface-border bg-surface-card p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setRowActions((p) => ({ ...p, [idx]: 'add' }))}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${!skipped ? 'bg-emerald-600 text-white' : 'text-ink-subtle'}`}
+                      >
+                        {existing ? 'Add Qty' : 'Add'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRowActions((p) => ({ ...p, [idx]: 'skip' }))}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${skipped ? 'bg-slate-600 text-white' : 'text-ink-subtle'}`}
+                      >
+                        Skip
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex gap-2">
+                    <Input className="h-9 text-xs flex-1" placeholder="Product Name" value={r.name} onChange={(e) => { const n = [...rows]; n[idx].name = e.target.value; setRows(n); }} />
+                    <Button size="icon" variant="ghost" onClick={() => removeRow(idx)}><Trash2 className="h-4 w-4 text-danger" /></Button>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <NumericInput min={0} className="h-9 text-xs" placeholder="Qty" value={r.qty} onValueChange={(v) => { const n = [...rows]; n[idx].qty = v; setRows(n); }} />
+                    <NumericInput min={0} className="h-9 text-xs" placeholder="Cost ₹" value={r.purchasePrice} onValueChange={(v) => { const n = [...rows]; n[idx].purchasePrice = v; setRows(n); }} />
+                    <NumericInput min={0} className="h-9 text-xs" placeholder="Sell ₹" value={r.sellingPrice} onValueChange={(v) => { const n = [...rows]; n[idx].sellingPrice = v; setRows(n); }} />
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <NumericInput min={0} className="h-9 text-xs" placeholder="Qty" value={r.qty} onValueChange={(v) => { const n = [...rows]; n[idx].qty = v; setRows(n); }} />
-                  <NumericInput min={0} className="h-9 text-xs" placeholder="Cost ₹" value={r.purchasePrice} onValueChange={(v) => { const n = [...rows]; n[idx].purchasePrice = v; setRows(n); }} />
-                  <NumericInput min={0} className="h-9 text-xs" placeholder="Sell ₹" value={r.sellingPrice} onValueChange={(v) => { const n = [...rows]; n[idx].sellingPrice = v; setRows(n); }} />
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
@@ -941,33 +1099,33 @@ export default function PhotoPdfImportPage() {
               variant="emerald"
               size="lg"
               className="sm:col-span-8 w-full"
-              disabled={busy}
+              disabled={busy || activeRows.length === 0}
               onClick={async () => {
                 setBusy(true);
                 try {
-                  await savePurchaseAndInventory(rows);
+                  await savePurchaseAndInventory(activeRows);
                 } finally {
                   setBusy(false);
                 }
               }}
             >
-              <CheckCircle2 className="h-5 w-5" /> {busy ? 'Saving...' : `Save Purchase + Bill Copy + Update Inventory (${rows.length})`}
+              <CheckCircle2 className="h-5 w-5" /> {busy ? 'Saving...' : `Save Purchase + Bill Copy + Update Inventory (${activeRows.length})`}
             </Button>
             <Button
               variant="outline"
               size="lg"
               className="sm:col-span-4 w-full"
-              disabled={busy}
+              disabled={busy || activeRows.length === 0}
               onClick={async () => {
                 setBusy(true);
                 try {
-                  await saveInventoryOnly(rows, `${tab}_import`);
+                  await saveInventoryOnly(activeRows, `${tab}_import`);
                 } finally {
                   setBusy(false);
                 }
               }}
             >
-              Inventory Only (Skip Bill)
+              Inventory Only ({activeRows.length})
             </Button>
           </div>
         </Card>
