@@ -357,7 +357,8 @@ export function parseProductsFromText(rawText: string): ExtractedProductRow[] {
 
     // 3. Space-separated OCR invoice table row:
     //    e.g. "1 JK Copier A4 75 GSM 4802 10 ream 210.00 12% 2352.00"
-    const stripped = line.replace(/^\d{1,3}[.)]?\s+/, '');
+    //    AND simple "Item Name + Price" lines: "Epson Ink Black 420", "JK Copier Paper Rs. 220"
+    const stripped = line.replace(/^\d{1,3}[.)]?\s+/, '').replace(/[|\]!]+$/g, '').trim();
     const tokens = stripped.split(/\s+/);
     // Find where numeric tail starts (scan from right while tokens are numbers/units/percent/currency)
     let splitAt = tokens.length;
@@ -379,9 +380,22 @@ export function parseProductsFromText(rawText: string): ExtractedProductRow[] {
       }
     }
 
-    const namePart = tokens.slice(0, splitAt).join(' ').replace(/[-:.,]+$/, '').trim();
+    const namePart = tokens.slice(0, splitAt).join(' ').replace(/[-:.,|]+$/, '').trim();
     const numTokens = tokens.slice(splitAt);
-    if (namePart.length >= 2 && /[A-Za-z]{2,}/.test(namePart) && numTokens.length >= 2) {
+    const isLikelySinglePriceLine = (() => {
+      if (numTokens.length !== 1) return false;
+      const rawTok = numTokens[0];
+      const n = cleanNumToken(rawTok);
+      if (n === null || n <= 0 || n > 100000) return false;
+      // Avoid grabbing invoice dates/years, pincodes, or phone fragments unless marked with decimal/currency
+      const hasCurrencyOrDecimal = /[₹.]|rs\.?|\/-/i.test(rawTok);
+      if (!hasCurrencyOrDecimal && n >= 2020 && n <= 2035 && Number.isInteger(n)) return false;
+      if (!hasCurrencyOrDecimal && rawTok.replace(/,/g, '').length >= 6 && Number.isInteger(n)) return false;
+      // Must have at least 2 words or a clear separator/currency sign in the line
+      return namePart.split(/\s+/).length >= 1 && /[A-Za-z]{3,}/.test(namePart) && !/(pin|code|ph|mob|gst|no|inv|bill|page|date|year|id|sku|hsn|sac|tel|ext)\b/i.test(namePart.split(/\s+/).slice(-1)[0]);
+    })();
+
+    if (namePart.length >= 2 && /[A-Za-z]{2,}/.test(namePart) && (numTokens.length >= 2 || isLikelySinglePriceLine)) {
       const inferred = inferItemNumbers(numTokens);
       if (inferred) {
         const fullName = (pendingNamePrefix ? `${pendingNamePrefix} ` : '') + namePart;

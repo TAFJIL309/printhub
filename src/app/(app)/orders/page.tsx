@@ -1084,19 +1084,38 @@ export default function PrintOrdersPage() {
                   )}
                 </div>
 
-                {/* Simple Advance & Balance Due Section */}
+                {/* Simple Advance / Full Payment & Balance Due Section */}
                 <div className="rounded-2xl bg-surface-low border border-surface-border p-3.5 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">
-                      Advance &amp; Balance Due
+                      Payment Details
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setAdvanceAmountRupees(totalRupeesOrder)}
-                      className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline"
-                    >
-                      Mark Full Paid
-                    </button>
+                    <div className="inline-flex rounded-full bg-surface-card border border-surface-border p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (balanceDueRupees === 0 && totalRupeesOrder > 0) setAdvanceAmountRupees(0);
+                        }}
+                        className={`px-3 py-1 rounded-full text-[11px] font-bold transition-colors ${
+                          totalAdvanceRupees < totalRupeesOrder || totalRupeesOrder === 0
+                            ? 'bg-electric-blue text-white shadow-sm'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        Advance
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdvanceAmountRupees(totalRupeesOrder)}
+                        className={`px-3 py-1 rounded-full text-[11px] font-bold transition-colors ${
+                          totalRupeesOrder > 0 && balanceDueRupees === 0
+                            ? 'bg-emerald-600 text-white shadow-sm'
+                            : 'text-ink-muted hover:text-ink'
+                        }`}
+                      >
+                        Full Payment
+                      </button>
+                    </div>
                   </div>
 
                   {/* Row 1: Total */}
@@ -1107,24 +1126,26 @@ export default function PrintOrdersPage() {
                       min={0}
                       value={form.orderAmountRupees}
                       onValueChange={(v) => {
+                        const wasFull = totalRupeesOrder > 0 && balanceDueRupees === 0;
                         setForm((prev) => ({ ...prev, orderAmountRupees: v }));
-                        clampAdvanceToTotal(v);
+                        if (wasFull) setAdvanceAmountRupees(Math.max(0, v));
+                        else clampAdvanceToTotal(v);
                       }}
                       className="font-bold text-base"
                     />
                   </div>
 
-                  {/* Row 2: Advance + Payment Mode dropdown side-by-side */}
+                  {/* Row 2: Advance / Full Paid + Payment Mode dropdown side-by-side */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
-                      <Label>Advance (₹)</Label>
+                      <Label>{totalRupeesOrder > 0 && balanceDueRupees === 0 ? 'Full Paid (₹)' : 'Advance (₹)'}</Label>
                       <NumericInput
                         min={0}
                         max={totalRupeesOrder}
                         placeholder="0"
                         value={advanceAmountRupees}
                         onValueChange={(v) => setAdvanceAmountRupees(Math.min(totalRupeesOrder, Math.max(0, v)))}
-                        className="font-bold text-electric-blue"
+                        className={`font-bold ${totalRupeesOrder > 0 && balanceDueRupees === 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-electric-blue'}`}
                       />
                     </div>
                     <div>
@@ -1140,7 +1161,7 @@ export default function PrintOrdersPage() {
                     </div>
                   </div>
 
-                  {/* Live Dynamic UPI QR — ONLY when UPI mode is selected and Advance > 0 */}
+                  {/* Live Dynamic UPI QR — ONLY when UPI mode is selected and amount > 0 */}
                   {defaultUpi && advanceMode === 'upi' && totalAdvanceRupees > 0 ? (
                     <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl bg-white text-slate-900 border border-slate-200">
                       <div className="shrink-0 self-center sm:self-auto">
@@ -1157,7 +1178,9 @@ export default function PrintOrdersPage() {
                       <div className="text-[11.5px] leading-snug space-y-1 flex-1 min-w-0">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span className="font-display font-extrabold text-sm text-slate-900">
-                            Scan UPI Advance: ₹{totalAdvanceRupees.toFixed(2)}
+                            {balanceDueRupees === 0
+                              ? `Scan Full Payment: ₹${totalAdvanceRupees.toFixed(2)}`
+                              : `Scan UPI Advance: ₹${totalAdvanceRupees.toFixed(2)}`}
                           </span>
                           <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold">
                             LIVE QR
@@ -1180,7 +1203,7 @@ export default function PrintOrdersPage() {
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-2 border-t border-surface-border">
                     <span className="text-ink-subtle">
-                      Advance:{' '}
+                      {totalRupeesOrder > 0 && balanceDueRupees === 0 ? 'Full Paid' : 'Advance'}:{' '}
                       <strong className="font-mono text-emerald-700 dark:text-emerald-300">₹{totalAdvanceRupees.toFixed(2)}</strong>
                       {totalAdvanceRupees > 0 && (
                         <span className="text-[11px] text-ink-subtle ml-1">
@@ -1191,7 +1214,7 @@ export default function PrintOrdersPage() {
                     <span className="text-ink-subtle">
                       Balance Due{balanceDueRupees > 0 ? ' (Final Bill)' : ''}:{' '}
                       <strong className={`font-mono ${balanceDueRupees > 0 ? 'text-danger' : 'text-emerald-green'}`}>
-                        ₹{balanceDueRupees.toFixed(2)}
+                        ₹{balanceDueRupees.toFixed(2)}{totalRupeesOrder > 0 && balanceDueRupees === 0 ? ' (Paid)' : ''}
                       </strong>
                     </span>
                   </div>

@@ -517,15 +517,36 @@ export function FlexCalculator({
           )}
           {onApplyToOrder && (
             <div className="rounded-xl bg-surface-low border border-surface-border p-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10.5px] font-bold uppercase tracking-wider text-ink-subtle">Advance &amp; Balance Due</span>
-                <button
-                  type="button"
-                  onClick={() => setAdvanceRupees(orderQuote.finalAmountRupees)}
-                  className="text-[10.5px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline"
-                >
-                  Mark Full Paid
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10.5px] font-bold uppercase tracking-wider text-ink-subtle">Payment Details</span>
+                <div className="inline-flex rounded-full bg-surface-card border border-surface-border p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (orderQuote.advanceRupees >= orderQuote.finalAmountRupees && orderQuote.finalAmountRupees > 0) {
+                        setAdvanceRupees(0);
+                      }
+                    }}
+                    className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold transition-colors ${
+                      orderQuote.advanceRupees < orderQuote.finalAmountRupees || orderQuote.finalAmountRupees === 0
+                        ? 'bg-electric-blue text-white shadow-sm'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    Advance
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdvanceRupees(orderQuote.finalAmountRupees)}
+                    className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-bold transition-colors ${
+                      orderQuote.finalAmountRupees > 0 && orderQuote.advanceRupees >= orderQuote.finalAmountRupees
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    Full Payment
+                  </button>
+                </div>
               </div>
               <div>
                 <Label className="text-[10.5px]">Total (₹)</Label>
@@ -535,13 +556,19 @@ export function FlexCalculator({
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <Label className="text-[10.5px]">Advance (₹)</Label>
+                  <Label className="text-[10.5px]">
+                    {orderQuote.finalAmountRupees > 0 && orderQuote.advanceRupees >= orderQuote.finalAmountRupees ? 'Full Paid (₹)' : 'Advance (₹)'}
+                  </Label>
                   <NumericInput
                     value={advanceRupees}
                     min={0}
                     max={orderQuote.finalAmountRupees}
                     onValueChange={(v) => setAdvanceRupees(Math.min(orderQuote.finalAmountRupees, Math.max(0, v)))}
-                    className="h-9 text-xs font-bold text-electric-blue"
+                    className={`h-9 text-xs font-bold ${
+                      orderQuote.finalAmountRupees > 0 && orderQuote.advanceRupees >= orderQuote.finalAmountRupees
+                        ? 'text-emerald-700 dark:text-emerald-300'
+                        : 'text-electric-blue'
+                    }`}
                     placeholder="0"
                   />
                 </div>
@@ -560,7 +587,8 @@ export function FlexCalculator({
               </div>
               <div className="flex items-center justify-between text-[11px] pt-1 border-t border-surface-border">
                 <span className="text-ink-subtle">
-                  Advance: <strong className="font-mono text-emerald-700 dark:text-emerald-300">₹{orderQuote.advanceRupees.toFixed(2)}</strong>
+                  {orderQuote.finalAmountRupees > 0 && orderQuote.advanceRupees >= orderQuote.finalAmountRupees ? 'Full Paid' : 'Advance'}:{' '}
+                  <strong className="font-mono text-emerald-700 dark:text-emerald-300">₹{orderQuote.advanceRupees.toFixed(2)}</strong>
                   {orderQuote.advanceRupees > 0 && (
                     <span className="ml-1">({paymentMode === 'bank_transfer' ? 'BANK' : paymentMode.toUpperCase()})</span>
                   )}
@@ -569,6 +597,7 @@ export function FlexCalculator({
                   Balance Due:{' '}
                   <strong className={`font-mono ${Math.max(0, orderQuote.finalAmountRupees - orderQuote.advanceRupees) > 0 ? 'text-danger' : 'text-emerald-green'}`}>
                     ₹{Math.max(0, orderQuote.finalAmountRupees - orderQuote.advanceRupees).toFixed(2)}
+                    {orderQuote.finalAmountRupees > 0 && orderQuote.advanceRupees >= orderQuote.finalAmountRupees ? ' (Paid)' : ''}
                   </strong>
                 </span>
               </div>
