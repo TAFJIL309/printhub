@@ -7,7 +7,14 @@ export const metadata: Metadata = {
   description:
     'Complete enterprise ERP, POS Billing, Flex Calculator, Inventory, Khata & Accounting System for PRINT HUB Barhi, Jharkhand. Powered by OrinaTech.',
   manifest: '/manifest.json',
-  icons: { icon: '/icons/icon.svg' },
+  icons: {
+    icon: [
+      { url: '/icons/icon.svg', type: 'image/svg+xml' },
+      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: '/icons/icon-512.png',
+    shortcut: '/icons/icon-512.png',
+  },
 };
 
 export const viewport: Viewport = {
