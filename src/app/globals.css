@@ -109,6 +109,30 @@
   --card-shadow-hover: none;
 }
 
+/* Soft Light-Blue Sidebar Theme (crisp matte tint in light mode, muted steel-blue in dark mode) */
+.sidebar-light-blue {
+  --surface-card: #E8F2FC;
+  --surface-low: #F2F8FE;
+  --surface-high: #D3E6F9;
+  --surface-border: #C6DAF0;
+  --ink: #0F2744;
+  --ink-muted: #2B4C73;
+  --ink-subtle: #537399;
+  background-color: #E8F2FC;
+  color: #0F2744;
+}
+.dark .sidebar-light-blue {
+  --surface-card: #121923;
+  --surface-low: #17202C;
+  --surface-high: #1E2C3E;
+  --surface-border: #253244;
+  --ink: #E6EEF8;
+  --ink-muted: #9CB2CC;
+  --ink-subtle: #6F88A6;
+  background-color: #121923;
+  color: #E6EEF8;
+}
+
 /* Graphite Dark Sidebar Option */
 .sidebar-studio-dark {
   --surface-card: #13161B;

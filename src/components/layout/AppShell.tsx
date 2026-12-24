@@ -376,7 +376,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <aside
         className={cn(
           'hidden lg:flex flex-col shrink-0 bg-surface-card border-r border-surface-border sticky top-0 h-screen transition-all duration-150 z-30 no-print',
-          isDarkSidebar && 'sidebar-studio-dark',
+          isDarkSidebar ? 'sidebar-studio-dark' : 'sidebar-light-blue',
           collapsed ? 'w-[64px]' : 'w-[244px]'
         )}
       >
@@ -472,7 +472,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden no-print">
           <div className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm" onClick={() => setMobileMenuOpen(false)} />
-          <div className={cn('relative w-[285px] max-w-[85vw] h-full bg-surface-card border-r border-surface-border flex flex-col z-10', isDarkSidebar && 'sidebar-studio-dark')}>
+          <div className={cn('relative w-[285px] max-w-[85vw] h-full bg-surface-card border-r border-surface-border flex flex-col z-10', isDarkSidebar ? 'sidebar-studio-dark' : 'sidebar-light-blue')}>
             <div className="cmyk-bar w-full shrink-0" />
             <div className="h-[61px] px-4 flex items-center justify-between border-b border-surface-border">
               <PrintHubLogo darkText={isDarkSidebar} />
