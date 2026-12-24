@@ -358,10 +358,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isDarkSidebar = sidebarStyle === 'dark';
   const activeAccentMeta = ACCENT_PRESETS.find((p) => p.id === accent) || ACCENT_PRESETS[0];
 
+  const activeNavHref = useMemo(() => {
+    const matches = allNavItems
+      .map((it) => it.href)
+      .filter((h) => pathname === h || (h !== '/dashboard' && pathname.startsWith(h + '/')));
+    if (matches.length === 0) return '';
+    return matches.sort((a, b) => b.length - a.length)[0];
+  }, [allNavItems, pathname]);
+
   const renderSidebarLink = (item: (typeof allNavItems)[number], compactMode: boolean, closeDrawer?: () => void) => {
-    const active =
-      pathname === item.href ||
-      (item.href !== '/dashboard' && pathname.startsWith(item.href + '/'));
+    // Only the single longest matching route highlights (prevents Purchases + Purchase Orders both active!)
+    const active = item.href === activeNavHref;
     const styleSet =
       item.href === '/orders'
         ? GROUP_ICON_STYLES.parties

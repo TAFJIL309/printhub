@@ -73,7 +73,6 @@ export default function InventoryPage() {
             <Button variant="outline" size="sm" onClick={() => downloadCsv('printhub-inventory', headers, expRows)}><Download className="h-3.5 w-3.5" /> CSV</Button>
             <Button variant="outline" size="sm" onClick={() => downloadExcel('printhub-inventory', 'Stock', headers, expRows)}>Excel</Button>
             <Button variant="outline" size="sm" onClick={() => downloadPdfTable('printhub-inventory', 'Inventory Valuation', 'PRINT HUB Barhi', headers, expRows)}>PDF</Button>
-            <Link href="/raw-materials"><Button variant="outline" size="sm">Raw Materials</Button></Link>
             <Link href="/inventory/adjust"><Button variant="outline" size="sm"><SlidersHorizontal className="h-3.5 w-3.5" /> Adjust</Button></Link>
           </>
         }

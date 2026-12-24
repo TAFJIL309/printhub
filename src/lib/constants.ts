@@ -259,7 +259,6 @@ export const NAV_GROUPS = [
     items: [
       { href: '/products', labelKey: 'nav.products', icon: 'Package' },
       { href: '/inventory', labelKey: 'nav.inventory', icon: 'Boxes' },
-      { href: '/raw-materials', labelKey: 'nav.rawMaterials', icon: 'Layers' },
       { href: '/inventory/adjust', labelKey: 'nav.stockAdjust', icon: 'SlidersHorizontal' },
       { href: '/barcodes', labelKey: 'nav.barcodes', icon: 'Barcode' },
     ],
@@ -337,7 +336,6 @@ export const SCREEN_REGISTRY = [
   { num: '12', name: 'Add Product', href: '/products/new' },
   { num: '13', name: 'Product Details', href: '/products' },
   { num: '14', name: 'Inventory', href: '/inventory' },
-  { num: '15', name: 'Raw Materials', href: '/raw-materials' },
   { num: '16', name: 'Stock Adjustment', href: '/inventory/adjust' },
   { num: '17', name: 'Bulk Stock Update', href: '/inventory/bulk' },
   { num: '18', name: 'Barcode Generator', href: '/barcodes' },
