@@ -6,8 +6,9 @@ import { useParams, useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Download, Image as ImageIcon, MessageCircle, Printer } from 'lucide-react';
 import { PrintHubLogo } from '@/components/brand/PrintHubLogo';
 import { BRAND } from '@/lib/constants';
-import { amountInIndianWords, buildWhatsAppLink, formatDateIST, formatINR } from '@/lib/format';
-import { downloadElementAsPdf, downloadElementAsPng } from '@/lib/invoice-export';
+import { amountInIndianWords, formatDateIST, formatINR } from '@/lib/format';
+import { downloadElementAsPdf, downloadElementAsPng, renderElementToPdfBlob } from '@/lib/invoice-export';
+import { sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
 import { Button, PageHeader } from '@/components/ui/primitives';
 
@@ -114,6 +115,34 @@ export default function QuotationPrintPage() {
     }
   };
 
+  const handleWhatsAppPdf = async () => {
+    if (!sheetRef.current) return;
+    setExporting(true);
+    try {
+      const pdfBlob = await renderElementToPdfBlob(sheetRef.current, format);
+      const res = await sharePdfOnWhatsApp({
+        pdfBlob,
+        filename: `PRINT_HUB_QUOTATION_${String(quote.quote_number)}.pdf`,
+        phone: String(quote.customer_mobile || ''),
+        message: waMsg,
+        title: `Quotation ${String(quote.quote_number)}`,
+      });
+      if (res.mode === 'shared') {
+        toast({ title: 'Quotation PDF Ready!', description: 'WhatsApp select karke bhej dein.', tone: 'success' });
+      } else if (res.mode === 'downloaded_and_opened') {
+        toast({
+          title: 'PDF Downloaded + WhatsApp Opened!',
+          description: 'WhatsApp me Attach (paperclip) → Document se downloaded PDF bhej dein.',
+          tone: 'success',
+        });
+      }
+    } catch {
+      toast({ title: 'Could not share quotation PDF.', tone: 'error' });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const handleConvert = async () => {
     setConverting(true);
     try {
@@ -163,13 +192,9 @@ export default function QuotationPrintPage() {
               <Button variant="outline" size="sm" onClick={handlePdf} disabled={exporting}>
                 <Download className="h-3.5 w-3.5 text-electric-blue" /> {exporting ? 'Saving...' : 'PDF'}
               </Button>
-              {Boolean(quote.customer_mobile) && (
-                <a href={buildWhatsAppLink(String(quote.customer_mobile), waMsg)} target="_blank" rel="noreferrer">
-                  <Button variant="outline" size="sm">
-                    <MessageCircle className="h-3.5 w-3.5 text-emerald-green" /> WhatsApp
-                  </Button>
-                </a>
-              )}
+              <Button variant="outline" size="sm" onClick={handleWhatsAppPdf} disabled={exporting}>
+                <MessageCircle className="h-3.5 w-3.5 text-emerald-green" /> {exporting ? 'Preparing...' : 'WhatsApp + PDF'}
+              </Button>
               {!isConverted && (
                 <Button variant="emerald" size="sm" onClick={handleConvert} disabled={converting}>
                   {converting ? 'Converting...' : 'Convert to Bill'} <ArrowRight className="h-3.5 w-3.5" />

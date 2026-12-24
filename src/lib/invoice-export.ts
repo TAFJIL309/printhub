@@ -19,7 +19,7 @@ export interface InvoiceExportData {
  * Generates an ultra-crisp vector PDF invoice (black PRINT HUB text on white page,
  * guaranteed legible on every device, viewer & printer).
  */
-export async function downloadInvoicePdf(data: InvoiceExportData, designLabel = 'Classic Corporate') {
+export async function buildInvoicePdfBlob(data: InvoiceExportData, designLabel = 'Classic Corporate'): Promise<Blob> {
   const { sale, items, business, bank, upi, preferences } = data;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pageW = doc.internal.pageSize.getWidth();
@@ -203,7 +203,19 @@ export async function downloadInvoicePdf(data: InvoiceExportData, designLabel = 
   doc.setFillColor(234, 179, 8); doc.rect(seg * 2, pageH - 5, seg, 5, 'F');
   doc.setFillColor(15, 23, 42); doc.rect(seg * 3, pageH - 5, seg, 5, 'F');
 
-  doc.save(`PRINT_HUB_${String(sale.invoice_number)}.pdf`);
+  return doc.output('blob');
+}
+
+export async function downloadInvoicePdf(data: InvoiceExportData, designLabel = 'Classic Corporate') {
+  const blob = await buildInvoicePdfBlob(data, designLabel);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `PRINT_HUB_${String(data.sale.invoice_number)}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**
@@ -405,11 +417,10 @@ export async function downloadInvoicePhotoPng(data: InvoiceExportData, designLab
  * pixel-for-pixel as a crisp high-DPI A4/A5 PDF — preserves exact layout, ₹ symbol,
  * Hindi text, PRINT HUB logo, colors, borders, terms, and signature.
  */
-export async function downloadElementAsPdf(
+export async function renderElementToPdfBlob(
   element: HTMLElement,
-  filename: string,
   format: 'a4' | 'a5' | 'thermal_80' | 'thermal_58' = 'a4'
-) {
+): Promise<Blob> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     await document.fonts.ready;
   }
@@ -455,8 +466,7 @@ export async function downloadElementAsPdf(
     const imgH = (canvas.height * usableW) / canvas.width;
     const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: [pageW, Math.max(80, imgH + margin * 2)] });
     pdf.addImage(imgData, 'PNG', margin, margin, usableW, imgH, undefined, 'FAST');
-    pdf.save(filename.endsWith('.pdf') ? filename : `${filename}.pdf`);
-    return;
+    return pdf.output('blob');
   }
 
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format });
@@ -489,7 +499,23 @@ export async function downloadElementAsPdf(
     }
   }
 
-  pdf.save(filename.endsWith('.pdf') ? filename : `${filename}.pdf`);
+  return pdf.output('blob');
+}
+
+export async function downloadElementAsPdf(
+  element: HTMLElement,
+  filename: string,
+  format: 'a4' | 'a5' | 'thermal_80' | 'thermal_58' = 'a4'
+) {
+  const blob = await renderElementToPdfBlob(element, format);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename.endsWith('.pdf') ? filename : `${filename}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /**

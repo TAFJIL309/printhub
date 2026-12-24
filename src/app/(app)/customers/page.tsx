@@ -3,13 +3,15 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Eye, MessageCircle, Pencil, Plus, Search, Trash2, Wallet } from 'lucide-react';
-import { buildWhatsAppLink, formatINR } from '@/lib/format';
+import { formatINR } from '@/lib/format';
+import { buildStatementPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
 import { Badge, Button, Card, Input, Label, Modal, NumericInput, PageHeader, Select } from '@/components/ui/primitives';
 
 export default function CustomersPage() {
-  const { toast } = useApp();
+  const { business, toast } = useApp();
   const [customers, setCustomers] = useState<Array<Record<string, unknown>>>([]);
+  const [sharingId, setSharingId] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -71,6 +73,43 @@ export default function CustomersPage() {
     load();
   };
 
+  const handleWhatsAppReminder = async (c: Record<string, unknown>) => {
+    const id = String(c.id);
+    const due = Number(c.outstanding_paise || 0);
+    setSharingId(id);
+    try {
+      let ledger: Array<Record<string, unknown>> = [];
+      try {
+        const r = await fetch(`/api/customers/${encodeURIComponent(id)}`);
+        if (r.ok) {
+          const d = await r.json();
+          ledger = d.ledger || [];
+        }
+      } catch {
+        // Fallback to single balance row PDF
+      }
+      const pdfBlob = buildStatementPdfBlob(c, ledger, business as unknown as Record<string, unknown>);
+      const res = await sharePdfOnWhatsApp({
+        pdfBlob,
+        filename: `PRINT_HUB_STATEMENT_${String(c.customer_code || c.name)}.pdf`,
+        phone: String(c.mobile || ''),
+        message: `Namaste ${c.name}, friendly reminder from PRINT HUB Barhi: Your pending balance is ${formatINR(due)}. Contact: +91 7250016902.`,
+        title: `Statement ${String(c.name)}`,
+      });
+      if (res.mode === 'downloaded_and_opened') {
+        toast({
+          title: 'Statement PDF Downloaded + WhatsApp Opened!',
+          description: 'WhatsApp me Attach → Document se Statement PDF bhej dein.',
+          tone: 'success',
+        });
+      }
+    } catch {
+      toast({ title: 'Could not share Statement PDF', tone: 'error' });
+    } finally {
+      setSharingId(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -124,9 +163,15 @@ export default function CustomersPage() {
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex gap-1.5">
                         {due > 0 && Boolean(c.mobile) && (
-                          <a href={buildWhatsAppLink(String(c.mobile), `Namaste ${c.name}, friendly reminder from PRINT HUB Barhi: Your pending balance is ${formatINR(due)}. Contact: +91 7250016902.`)} target="_blank" rel="noreferrer">
-                            <Button size="icon" variant="outline" title="WhatsApp Reminder"><MessageCircle className="h-3.5 w-3.5 text-emerald-green" /></Button>
-                          </a>
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            disabled={sharingId === String(c.id)}
+                            onClick={() => handleWhatsAppReminder(c)}
+                            title="WhatsApp Reminder + Statement PDF"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5 text-emerald-green" />
+                          </Button>
                         )}
                         <Button size="icon" variant="outline" onClick={() => openEdit(c)} title="Edit Customer"><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button>
                         {!isWalkin && (

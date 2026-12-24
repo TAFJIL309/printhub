@@ -8,8 +8,9 @@ import {
   InvoiceTemplate,
   type InvoiceTemplateFormat,
 } from '@/components/invoice/InvoiceTemplate';
-import { downloadElementAsPdf, downloadElementAsPng } from '@/lib/invoice-export';
-import { buildWhatsAppLink, formatINR } from '@/lib/format';
+import { downloadElementAsPdf, downloadElementAsPng, renderElementToPdfBlob } from '@/lib/invoice-export';
+import { formatINR } from '@/lib/format';
+import { sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
 import { Button, Card, PageHeader } from '@/components/ui/primitives';
 
@@ -79,6 +80,35 @@ export default function InvoiceDetailPage() {
     }
   };
 
+  const handleWhatsAppPdf = async () => {
+    const el = getCaptureElement();
+    if (!el) return;
+    setExporting(true);
+    try {
+      const pdfBlob = await renderElementToPdfBlob(el, format);
+      const res = await sharePdfOnWhatsApp({
+        pdfBlob,
+        filename: `PRINT_HUB_${String(sale.invoice_number)}.pdf`,
+        phone: String(sale.customer_mobile || ''),
+        message: waMsg,
+        title: `Invoice ${String(sale.invoice_number)}`,
+      });
+      if (res.mode === 'shared') {
+        toast({ title: 'Invoice PDF Ready to Send!', description: 'WhatsApp select karke bhej dein.', tone: 'success' });
+      } else if (res.mode === 'downloaded_and_opened') {
+        toast({
+          title: 'PDF Downloaded + WhatsApp Opened!',
+          description: 'WhatsApp chat me Attach (paperclip) → Document se downloaded PDF bhej dein.',
+          tone: 'success',
+        });
+      }
+    } catch {
+      toast({ title: 'WhatsApp PDF share failed', description: 'Please retry once.', tone: 'error' });
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="no-print space-y-3">
@@ -96,9 +126,9 @@ export default function InvoiceDetailPage() {
               <Button variant="outline" size="sm" onClick={handlePdf} disabled={exporting}>
                 <Download className="h-3.5 w-3.5 text-electric-blue" /> PDF
               </Button>
-              <a href={buildWhatsAppLink(String(sale.customer_mobile || ''), waMsg)} target="_blank" rel="noreferrer">
-                <Button variant="emerald" size="sm"><MessageCircle className="h-3.5 w-3.5" /> WhatsApp</Button>
-              </a>
+              <Button variant="emerald" size="sm" onClick={handleWhatsAppPdf} disabled={exporting}>
+                <MessageCircle className="h-3.5 w-3.5" /> {exporting ? 'Preparing...' : 'WhatsApp + PDF'}
+              </Button>
               <Button size="sm" onClick={() => window.print()}>
                 <Printer className="h-3.5 w-3.5" /> Print
               </Button>

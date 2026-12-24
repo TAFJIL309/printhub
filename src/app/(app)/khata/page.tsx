@@ -3,16 +3,56 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { MessageCircle, Wallet } from 'lucide-react';
-import { buildWhatsAppLink, formatINR } from '@/lib/format';
+import { formatINR } from '@/lib/format';
+import { buildStatementPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
+import { useApp } from '@/components/providers/AppProvider';
 import { Button, Card, PageHeader } from '@/components/ui/primitives';
 
 export default function KhataPage() {
+  const { business, toast } = useApp();
   const [customers, setCustomers] = useState<Array<Record<string, unknown>>>([]);
+  const [sharingId, setSharingId] = useState<string | null>(null);
   useEffect(() => {
     fetch('/api/customers').then((r) => r.json()).then((d) => {
       setCustomers((d.customers || []).filter((c: Record<string, unknown>) => Number(c.outstanding_paise) > 0));
     });
   }, []);
+
+  const handleRemindPdf = async (c: Record<string, unknown>) => {
+    const id = String(c.id);
+    setSharingId(id);
+    try {
+      let ledger: Array<Record<string, unknown>> = [];
+      try {
+        const r = await fetch(`/api/customers/${encodeURIComponent(id)}`);
+        if (r.ok) {
+          const d = await r.json();
+          ledger = d.ledger || [];
+        }
+      } catch {
+        // Fallback to single balance row PDF
+      }
+      const pdfBlob = buildStatementPdfBlob(c, ledger, business as unknown as Record<string, unknown>);
+      const res = await sharePdfOnWhatsApp({
+        pdfBlob,
+        filename: `PRINT_HUB_KHATA_${String(c.customer_code || c.name)}.pdf`,
+        phone: String(c.mobile || ''),
+        message: `नमस्ते ${c.name}, PRINT HUB बरही से निवेदन है कि आपका बकाया ${formatINR(Number(c.outstanding_paise))} कृपया शीघ्र जमा करने की कृपा करें। धन्यवाद! (+91 7250016902)`,
+        title: `Khata ${String(c.name)}`,
+      });
+      if (res.mode === 'downloaded_and_opened') {
+        toast({
+          title: 'Khata PDF Downloaded + WhatsApp Opened!',
+          description: 'WhatsApp me Attach → Document se Statement PDF bhej dein.',
+          tone: 'success',
+        });
+      }
+    } catch {
+      toast({ title: 'Could not share Khata PDF', tone: 'error' });
+    } finally {
+      setSharingId(null);
+    }
+  };
 
   const totalDue = customers.reduce((s, c) => s + Number(c.outstanding_paise || 0), 0);
 
@@ -41,14 +81,15 @@ export default function KhataPage() {
               <div className="font-display font-extrabold text-lg text-danger">{formatINR(Number(c.outstanding_paise))}</div>
             </div>
             <div className="flex gap-2">
-              <a
+              <Button
+                variant="outline"
+                size="sm"
                 className="flex-1"
-                href={buildWhatsAppLink(String(c.mobile || ''), `नमस्ते ${c.name}, PRINT HUB बरही से निवेदन है कि आपका बकाया ${formatINR(Number(c.outstanding_paise))} कृपया शीघ्र जमा करने की कृपा करें। धन्यवाद! (+91 7250016902)`)}
-                target="_blank"
-                rel="noreferrer"
+                disabled={sharingId === String(c.id)}
+                onClick={() => handleRemindPdf(c)}
               >
-                <Button variant="outline" size="sm" className="w-full"><MessageCircle className="h-3.5 w-3.5 text-emerald-green" /> Remind (HI)</Button>
-              </a>
+                <MessageCircle className="h-3.5 w-3.5 text-emerald-green" /> {sharingId === String(c.id) ? 'Preparing...' : 'Remind + PDF'}
+              </Button>
               <Link href={`/payments/receive?customerId=${c.id}`} className="flex-1">
                 <Button size="sm" className="w-full">Collect</Button>
               </Link>

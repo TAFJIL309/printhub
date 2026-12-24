@@ -4,14 +4,16 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Eye, MessageCircle, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
-import { buildWhatsAppLink, formatDateIST, formatINR } from '@/lib/format';
+import { formatDateIST, formatINR } from '@/lib/format';
+import { buildQuotationPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
 import { Badge, Button, Card, Input, Label, Modal, PageHeader, Select, Textarea } from '@/components/ui/primitives';
 
 export default function QuotationsPage() {
   const router = useRouter();
-  const { toast } = useApp();
+  const { business, toast } = useApp();
   const [quotes, setQuotes] = useState<Array<Record<string, unknown>>>([]);
+  const [sharingId, setSharingId] = useState<string | null>(null);
   const [editTarget, setEditTarget] = useState<Record<string, unknown> | null>(null);
   const [editForm, setEditForm] = useState({ validUntil: '', status: 'sent', terms: '', notes: '' });
   const [deleteTarget, setDeleteTarget] = useState<Record<string, unknown> | null>(null);
@@ -65,6 +67,32 @@ export default function QuotationsPage() {
     load();
   };
 
+  const handleWhatsAppQuote = async (q: Record<string, unknown>, waMsg: string) => {
+    const id = String(q.id);
+    setSharingId(id);
+    try {
+      const pdfBlob = buildQuotationPdfBlob(q, business as unknown as Record<string, unknown>);
+      const res = await sharePdfOnWhatsApp({
+        pdfBlob,
+        filename: `PRINT_HUB_QUOTATION_${String(q.quote_number)}.pdf`,
+        phone: String(q.customer_mobile || ''),
+        message: waMsg,
+        title: `Quotation ${String(q.quote_number)}`,
+      });
+      if (res.mode === 'downloaded_and_opened') {
+        toast({
+          title: 'PDF Downloaded + WhatsApp Opened!',
+          description: 'WhatsApp me Attach → Document se PDF attach karke bhej dein.',
+          tone: 'success',
+        });
+      }
+    } catch {
+      toast({ title: 'WhatsApp PDF share failed', tone: 'error' });
+    } finally {
+      setSharingId(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -107,13 +135,15 @@ export default function QuotationsPage() {
                   </Link>
                   <Button size="icon" variant="outline" onClick={() => openEdit(q)} title="Edit Quotation"><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button>
                   <Button size="icon" variant="outline" onClick={() => setDeleteTarget(q)} title="Delete Quotation"><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>
-                  {Boolean(q.customer_mobile) && (
-                    <a href={buildWhatsAppLink(String(q.customer_mobile), waMsg)} target="_blank" rel="noreferrer">
-                      <Button size="icon" variant="outline" title="Share on WhatsApp">
-                        <MessageCircle className="h-3.5 w-3.5 text-emerald-green" />
-                      </Button>
-                    </a>
-                  )}
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    disabled={sharingId === String(q.id)}
+                    onClick={() => handleWhatsAppQuote(q, waMsg)}
+                    title="Share Quotation + PDF on WhatsApp"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5 text-emerald-green" />
+                  </Button>
                   {!String(q.status).startsWith('converted') && (
                     <Button size="sm" variant="emerald" onClick={() => convert(String(q.id))}>
                       Convert to Bill <ArrowRight className="h-3.5 w-3.5" />

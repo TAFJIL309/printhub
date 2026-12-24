@@ -4,13 +4,17 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, Download, MessageCircle, Wallet } from 'lucide-react';
-import { buildWhatsAppLink, formatDateTimeIST, formatINR } from '@/lib/format';
+import { formatDateTimeIST, formatINR } from '@/lib/format';
 import { downloadCsv } from '@/lib/export';
+import { buildStatementPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
+import { useApp } from '@/components/providers/AppProvider';
 import { Badge, Button, Card, PageHeader } from '@/components/ui/primitives';
 
 export default function CustomerProfilePage() {
   const params = useParams<{ id: string }>();
+  const { business, toast } = useApp();
   const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [sharing, setSharing] = useState(false);
 
   useEffect(() => {
     fetch(`/api/customers/${params.id}`).then((r) => r.json()).then(setData);
@@ -20,6 +24,31 @@ export default function CustomerProfilePage() {
   const c = data.customer as Record<string, unknown>;
   const ledger = (data.ledger as Array<Record<string, unknown>>) || [];
   const invoices = (data.invoices as Array<Record<string, unknown>>) || [];
+
+  const handleWhatsAppStatement = async () => {
+    setSharing(true);
+    try {
+      const pdfBlob = buildStatementPdfBlob(c, ledger, business as unknown as Record<string, unknown>);
+      const res = await sharePdfOnWhatsApp({
+        pdfBlob,
+        filename: `PRINT_HUB_STATEMENT_${String(c.customer_code || c.name)}.pdf`,
+        phone: String(c.mobile || ''),
+        message: `Namaste ${c.name}, your account statement balance at PRINT HUB is ${formatINR(Number(c.outstanding_paise))}.`,
+        title: `Statement ${String(c.name)}`,
+      });
+      if (res.mode === 'downloaded_and_opened') {
+        toast({
+          title: 'Statement PDF Downloaded + WhatsApp Opened!',
+          description: 'WhatsApp me Attach → Document se Statement PDF bhej dein.',
+          tone: 'success',
+        });
+      }
+    } catch {
+      toast({ title: 'Could not share Statement PDF', tone: 'error' });
+    } finally {
+      setSharing(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -37,9 +66,9 @@ export default function CustomerProfilePage() {
               <Download className="h-3.5 w-3.5" /> Statement CSV
             </Button>
             {c.mobile && (
-              <a href={buildWhatsAppLink(String(c.mobile), `Namaste ${c.name}, your account statement balance at PRINT HUB is ${formatINR(Number(c.outstanding_paise))}.`)} target="_blank" rel="noreferrer">
-                <Button variant="emerald" size="sm"><MessageCircle className="h-3.5 w-3.5" /> WhatsApp</Button>
-              </a>
+              <Button variant="emerald" size="sm" onClick={handleWhatsAppStatement} disabled={sharing}>
+                <MessageCircle className="h-3.5 w-3.5" /> {sharing ? 'Preparing...' : 'WhatsApp + PDF'}
+              </Button>
             )}
             <Link href={`/payments/receive?customerId=${c.id}`}><Button size="sm"><Wallet className="h-3.5 w-3.5" /> Receive Payment</Button></Link>
           </>

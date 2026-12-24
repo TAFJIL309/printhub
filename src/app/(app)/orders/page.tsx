@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { PRINT_ORDER_STATUSES } from '@/lib/constants';
 import { buildUpiUri, formatDateIST, formatINR, todayISOIST, toPaise } from '@/lib/format';
+import { buildOrderPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
 import { QrCodeImage } from '@/components/common/QrCodeCanvas';
 import { PrintQualityPicker } from '@/components/common/PrintQualityPicker';
@@ -452,6 +453,30 @@ export default function PrintOrdersPage() {
     setAdvanceMode('cash');
     setActiveTab('studio');
     toast({ title: `Copied ${String(o.order_number)} for repeat!`, description: 'Adjust qty/date and save.', tone: 'info' });
+  };
+
+  const handleWhatsAppOrder = async (o: Record<string, unknown>, stLabel: string) => {
+    const remPaise = Number(o.remaining_paise || 0);
+    const msg = `PRINT HUB Update: Order ${o.order_number} (${o.service_type}) status "${stLabel}". Total: ${formatINR(Number(o.order_amount_paise))}, Balance: ${formatINR(remPaise)}.`;
+    try {
+      const pdfBlob = buildOrderPdfBlob(o);
+      const res = await sharePdfOnWhatsApp({
+        pdfBlob,
+        filename: `PRINT_HUB_ORDER_${String(o.order_number)}.pdf`,
+        phone: String(o.customer_mobile || ''),
+        message: msg,
+        title: `Order ${String(o.order_number)}`,
+      });
+      if (res.mode === 'downloaded_and_opened') {
+        toast({
+          title: 'Order PDF Downloaded + WhatsApp Opened!',
+          description: 'WhatsApp me Attach → Document se Order Slip PDF bhej dein.',
+          tone: 'success',
+        });
+      }
+    } catch {
+      toast({ title: 'Could not share Order PDF', tone: 'error' });
+    }
   };
 
   const totalRupeesOrder = round2(Math.max(0, Number(form.orderAmountRupees || 0)));
@@ -1375,17 +1400,15 @@ export default function PrintOrdersPage() {
                                   <Copy className="h-3.5 w-3.5" />
                                 </Button>
                                 {waDigits.length === 10 && (
-                                  <a
-                                    href={`https://wa.me/91${waDigits}?text=${encodeURIComponent(
-                                      `PRINT HUB Update: Order ${o.order_number} (${o.service_type}) status "${st?.label || o.status}". Total: ${formatINR(Number(o.order_amount_paise))}, Balance: ${formatINR(remPaise)}.`
-                                    )}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="text-emerald-600 dark:text-emerald-400"
+                                    onClick={() => handleWhatsAppOrder(o, st?.label || String(o.status))}
+                                    title="Share Order Slip PDF on WhatsApp"
                                   >
-                                    <Button size="sm" variant="outline" className="text-emerald-600 dark:text-emerald-400">
-                                      <MessageCircle className="h-3.5 w-3.5" />
-                                    </Button>
-                                  </a>
+                                    <MessageCircle className="h-3.5 w-3.5" />
+                                  </Button>
                                 )}
                                 <Link href={`/jobs/${o.id}`}>
                                   <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /></Button>
@@ -1441,6 +1464,15 @@ export default function PrintOrdersPage() {
                           ) : (
                             <Button size="sm" variant="emerald" onClick={() => openConvertModal(o)}>Bill</Button>
                           )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-emerald-600 dark:text-emerald-400"
+                            onClick={() => handleWhatsAppOrder(o, st?.label || String(o.status))}
+                            title="WhatsApp + PDF"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                          </Button>
                           <Button size="sm" variant="outline" onClick={() => handleRepeatOrder(o)}><Copy className="h-3.5 w-3.5" /></Button>
                           <Link href={`/jobs/${o.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /></Button></Link>
                           <Button size="sm" variant="outline" onClick={() => setDeleteOrderTarget(o)} className="text-danger"><Trash2 className="h-3.5 w-3.5" /></Button>

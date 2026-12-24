@@ -2,9 +2,11 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Download, Eye, Plus, Search, Trash2 } from 'lucide-react';
+import { Download, Eye, MessageCircle, Plus, Search, Trash2 } from 'lucide-react';
 import { formatDateTimeIST, formatINR } from '@/lib/format';
 import { downloadCsv, downloadExcel, downloadPdfTable } from '@/lib/export';
+import { buildInvoicePdfBlob } from '@/lib/invoice-export';
+import { sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
 import { Badge, Button, Card, Input, Label, Modal, PageHeader, Textarea } from '@/components/ui/primitives';
 
@@ -16,6 +18,40 @@ export default function InvoicesPage() {
   const [cancelTarget, setCancelTarget] = useState<{ saleId: string; invNo: string } | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const [sharingId, setSharingId] = useState<string | null>(null);
+
+  const handleWhatsAppInvoice = async (inv: Record<string, unknown>) => {
+    const id = String(inv.id);
+    setSharingId(id);
+    try {
+      const r = await fetch(`/api/invoices/${encodeURIComponent(id)}`);
+      const d = await r.json();
+      if (!r.ok || !d.sale) {
+        toast({ title: 'Could not load invoice PDF', tone: 'error' });
+        return;
+      }
+      const pdfBlob = await buildInvoicePdfBlob(d);
+      const waMsg = `Namaste ${d.sale.customer_name}, thank you for choosing PRINT HUB Barhi! Invoice ${d.sale.invoice_number} Total: ${formatINR(Number(d.sale.grand_total_paise), true)}, Paid: ${formatINR(Number(d.sale.paid_paise), true)}, Due: ${formatINR(Number(d.sale.due_paise), true)}. Contact: +91 7250016902.`;
+      const res = await sharePdfOnWhatsApp({
+        pdfBlob,
+        filename: `PRINT_HUB_${String(d.sale.invoice_number)}.pdf`,
+        phone: String(d.sale.customer_mobile || ''),
+        message: waMsg,
+        title: `Invoice ${String(d.sale.invoice_number)}`,
+      });
+      if (res.mode === 'downloaded_and_opened') {
+        toast({
+          title: 'PDF Downloaded + WhatsApp Opened!',
+          description: 'WhatsApp me Attach → Document se PDF attach karke bhej dein.',
+          tone: 'success',
+        });
+      }
+    } catch {
+      toast({ title: 'WhatsApp PDF share failed', tone: 'error' });
+    } finally {
+      setSharingId(null);
+    }
+  };
 
   const load = async () => {
     try {
@@ -150,6 +186,15 @@ export default function InvoicesPage() {
                   </td>
                   <td className="py-3 px-4 text-right">
                     <div className="inline-flex gap-1.5">
+                      <Button
+                        size="icon"
+                        variant="outline"
+                        disabled={sharingId === String(inv.id)}
+                        onClick={() => handleWhatsAppInvoice(inv)}
+                        title="Share Invoice + PDF on WhatsApp"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5 text-emerald-green" />
+                      </Button>
                       <Link href={`/invoices/${inv.id}`}>
                         <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> View</Button>
                       </Link>
@@ -184,6 +229,15 @@ export default function InvoicesPage() {
                   {Number(inv.due_paise) > 0 && <span className="ml-2 text-xs text-danger">Due {formatINR(Number(inv.due_paise))}</span>}
                 </div>
                 <div className="flex gap-1.5">
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    disabled={sharingId === String(inv.id)}
+                    onClick={() => handleWhatsAppInvoice(inv)}
+                    title="Share Invoice + PDF on WhatsApp"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5 text-emerald-green" />
+                  </Button>
                   <Link href={`/invoices/${inv.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> View</Button></Link>
                   {hasPerm('cancel_bills') && inv.status === 'completed' && (
                     <Button size="icon" variant="ghost" className="text-danger h-8 w-8" onClick={() => openCancelModal(String(inv.id), String(inv.invoice_number))}>

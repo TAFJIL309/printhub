@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, Printer } from 'lucide-react';
+import { ArrowLeft, MessageCircle, Printer } from 'lucide-react';
 import { formatDateIST, formatINR } from '@/lib/format';
+import { renderElementToPdfBlob } from '@/lib/invoice-export';
+import { sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
 import { QrCodeImage } from '@/components/common/QrCodeCanvas';
 import { PrintHubLogo } from '@/components/brand/PrintHubLogo';
@@ -13,7 +15,9 @@ import { Badge, Button, Card, Label, NumericInput, PageHeader, Select } from '@/
 export default function JobCardPage() {
   const params = useParams<{ id: string }>();
   const { toast } = useApp();
+  const jobCardRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [rawMats, setRawMats] = useState<Array<Record<string, unknown>>>([]);
   const [rmId, setRmId] = useState('');
   const [qtyUsed, setQtyUsed] = useState(48);
@@ -44,6 +48,33 @@ export default function JobCardPage() {
     load();
   };
 
+  const handleWhatsAppJob = async () => {
+    if (!jobCardRef.current) return;
+    setSharing(true);
+    try {
+      const pdfBlob = await renderElementToPdfBlob(jobCardRef.current, 'a5');
+      const msg = `PRINT HUB Job Card ${String(o.job_card_number || o.order_number)} — ${String(o.service_type)}. Total: ${formatINR(Number(o.order_amount_paise))}, Advance: ${formatINR(Number(o.advance_paise))}, Balance: ${formatINR(Number(o.remaining_paise))}.`;
+      const res = await sharePdfOnWhatsApp({
+        pdfBlob,
+        filename: `PRINT_HUB_JOB_${String(o.order_number)}.pdf`,
+        phone: String(o.customer_mobile || ''),
+        message: msg,
+        title: `Job Card ${String(o.order_number)}`,
+      });
+      if (res.mode === 'downloaded_and_opened') {
+        toast({
+          title: 'Job Card PDF Downloaded + WhatsApp Opened!',
+          description: 'WhatsApp me Attach → Document se Job Card PDF bhej dein.',
+          tone: 'success',
+        });
+      }
+    } catch {
+      toast({ title: 'Could not share Job Card PDF', tone: 'error' });
+    } finally {
+      setSharing(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="no-print">
@@ -53,6 +84,9 @@ export default function JobCardPage() {
           actions={
             <>
               <Link href="/orders"><Button variant="outline" size="sm"><ArrowLeft className="h-3.5 w-3.5" /> Print Orders</Button></Link>
+              <Button variant="emerald" size="sm" onClick={handleWhatsAppJob} disabled={sharing}>
+                <MessageCircle className="h-4 w-4" /> {sharing ? 'Preparing...' : 'WhatsApp + PDF'}
+              </Button>
               <Button size="sm" onClick={() => window.print()}><Printer className="h-4 w-4" /> Print Job Card</Button>
             </>
           }
@@ -60,7 +94,7 @@ export default function JobCardPage() {
       </div>
 
       {/* Printable Job Card */}
-      <Card className="print-only-area max-w-2xl p-6 bg-white text-slate-900 border-2 border-slate-900 space-y-4">
+      <div ref={jobCardRef} className="print-only-area max-w-2xl p-6 bg-white text-slate-900 border-2 border-slate-900 rounded-[10px] space-y-4">
         <div className="flex justify-between items-start border-b-2 border-slate-900 pb-4">
           <div>
             <PrintHubLogo forceBlack />
@@ -82,7 +116,7 @@ export default function JobCardPage() {
           <span>Advance: <strong className="text-emerald-700">{formatINR(Number(o.advance_paise))}</strong></span>
           <span>Balance: <strong className="text-red-600">{formatINR(Number(o.remaining_paise))}</strong></span>
         </div>
-      </Card>
+      </div>
 
       {/* Raw Material Deduction */}
       <Card className="p-5 max-w-2xl no-print">
