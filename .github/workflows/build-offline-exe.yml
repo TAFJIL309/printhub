@@ -1,0 +1,99 @@
+name: Build Offline No-Login EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Separate GitHub Release tag (must start with offline-v)'
+        required: false
+        default: 'offline-v1.0.0'
+        type: string
+  push:
+    tags:
+      - 'offline-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-offline-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: offline-desktop
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Validate offline desktop scripts
+        shell: pwsh
+        run: |
+          node --check main.js
+          node --check preload.js
+          node --check defaults.js
+          node --check app.js
+          node -e "JSON.parse(require('node:fs').readFileSync('package.json','utf8')); console.log('package.json OK')"
+
+      - name: Install offline desktop dependencies
+        shell: pwsh
+        run: npm install --no-audit --no-fund
+
+      - name: Build Offline Installer & Portable EXE
+        shell: pwsh
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win nsis portable --x64 --publish never
+
+      - name: Verify generated EXE files
+        shell: pwsh
+        run: |
+          $exes = Get-ChildItem -Path dist -Filter '*.exe' -File
+          if (-not $exes -or $exes.Count -lt 2) {
+            Write-Error "Expected both Installer and Portable EXE files in offline-desktop/dist"
+            Get-ChildItem -Path dist -Force | Format-Table -AutoSize
+            exit 1
+          }
+          $exes | Select-Object Name, @{Name='SizeMB';Expression={[math]::Round($_.Length/1MB,2)}} | Format-Table -AutoSize
+
+      - name: Upload EXE build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PRINT-HUB-Offline-NoLogin-EXE
+          path: |
+            offline-desktop/dist/*.exe
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish to separate GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          $tag = if ($env:EVENT_NAME -eq 'push' -and $env:REF_NAME -like 'offline-v*') { $env:REF_NAME } elseif ($env:INPUT_TAG) { $env:INPUT_TAG } else { 'offline-v1.0.0' }
+          $ver = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $exes = @(Get-ChildItem -Path dist -Filter '*.exe' -File | Select-Object -ExpandProperty FullName)
+          gh release view $tag -R $env:GITHUB_REPOSITORY 2>&1 | Out-Null
+          $exists = ($LASTEXITCODE -eq 0)
+          if ($exists) {
+            gh release upload $tag -R $env:GITHUB_REPOSITORY @exes --clobber
+          } else {
+            $notes = @(
+              "## PRINT HUB Offline (No-Login Standalone Windows EXE - $tag)",
+              "",
+              "- **Installer:** ``PRINT-HUB-Offline-Setup-$ver.exe`` (Desktop + Start Menu shortcut + Uninstall)",
+              "- **Portable:** ``PRINT-HUB-Offline-Portable-$ver.exe`` (No install needed, direct double-click)",
+              "- **100% Offline & ZERO Login:** Opens straight into POS Billing Counter with zero internet required",
+              "- **Separate App ID:** ``in.printhub.offline`` (does NOT affect online PRINT HUB ERP v1.2.2)",
+              "- **Includes:** Local disk JSON DB + 30-day rolling auto-backup, 44 pre-loaded printing services, Flex Sq.ft Calc, auto-split payment, offline UPI QR, Classic Corporate Ivory & CMYK Invoice (A4/A5/80mm/58mm + Vector PDF), Orders, Products (<5 low-stock warning), Customers/Khata, Expenses & CSV/JSON Backup"
+            ) -join "`n"
+            gh release create $tag -R $env:GITHUB_REPOSITORY @exes --title "PRINT HUB Offline $tag (No-Login Windows .exe)" --notes $notes
+          }
