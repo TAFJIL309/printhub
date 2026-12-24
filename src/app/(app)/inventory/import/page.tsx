@@ -624,7 +624,12 @@ export default function PhotoPdfImportPage() {
     toast({ title: `Parsed ${billData.items.length} item(s) + bill details!`, tone: 'success' });
   };
 
-  const estimatedTotal = activeRows.reduce((s, r) => s + r.qty * r.purchasePrice * (1 + (r.gstRate || 0) / 100), 0);
+  const estimatedSubtotal = activeRows.reduce((s, r) => s + r.qty * r.purchasePrice, 0);
+  const estimatedGst = activeRows.reduce((s, r) => s + r.qty * r.purchasePrice * ((r.gstRate || 0) / 100), 0);
+  const estimatedTotal = estimatedSubtotal + estimatedGst;
+  const estimatedSellTotal = activeRows.reduce((s, r) => s + r.qty * (r.sellingPrice || r.purchasePrice || 0), 0);
+  const estimatedProfit = estimatedSellTotal - estimatedTotal;
+  const profitMarginPct = estimatedTotal > 0 ? (estimatedProfit / estimatedTotal) * 100 : 0;
   const estimatedDue = Math.max(0, estimatedTotal - Math.max(0, paidRupees));
 
   return (
@@ -776,6 +781,29 @@ export default function PhotoPdfImportPage() {
                 <span className="text-[11px] text-ink-subtle self-center">+{lastSaved.items.length - 12} more</span>
               )}
             </div>
+            {(() => {
+              const pTot = lastSaved.items.reduce((s, r) => s + r.qty * r.purchasePrice * (1 + (r.gstRate || 0) / 100), 0);
+              const sTot = lastSaved.items.reduce((s, r) => s + r.qty * (r.sellingPrice || r.purchasePrice || 0), 0);
+              const prof = sTot - pTot;
+              return (
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-emerald-500/20 text-xs">
+                  <div>
+                    <div className="text-[10.5px] text-ink-subtle">Total Purchase</div>
+                    <div className="font-mono font-bold text-ink">₹{pTot.toFixed(2)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10.5px] text-ink-subtle">Total Selling</div>
+                    <div className="font-mono font-bold text-electric-blue">₹{sTot.toFixed(2)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10.5px] text-ink-subtle">Bill Profit (Est.)</div>
+                    <div className={`font-mono font-bold ${prof >= 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-danger'}`}>
+                      {prof >= 0 ? '+' : ''}₹{prof.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
 
@@ -1092,6 +1120,60 @@ export default function PhotoPdfImportPage() {
                 </div>
               );
             })}
+          </div>
+
+          {/* Live Total Purchase, Selling Value & Expected Profit Summary */}
+          <div className="rounded-2xl bg-surface-low border border-surface-border p-4 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-xl bg-surface-card border border-surface-border p-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
+                  Total Purchase Bill ({activeRows.length} item{activeRows.length === 1 ? '' : 's'})
+                </div>
+                <div className="font-display font-extrabold text-xl font-mono text-ink mt-1">
+                  ₹{estimatedTotal.toFixed(2)}
+                </div>
+                {estimatedGst > 0 && (
+                  <div className="text-[10.5px] text-ink-subtle mt-0.5 font-mono">
+                    Base ₹{estimatedSubtotal.toFixed(2)} + GST ₹{estimatedGst.toFixed(2)}
+                  </div>
+                )}
+              </div>
+              <div className="rounded-xl bg-surface-card border border-surface-border p-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
+                  Total Selling Value (Est.)
+                </div>
+                <div className="font-display font-extrabold text-xl font-mono text-electric-blue mt-1">
+                  ₹{estimatedSellTotal.toFixed(2)}
+                </div>
+                <div className="text-[10.5px] text-ink-subtle mt-0.5">
+                  Sab selected items bikne par total revenue
+                </div>
+              </div>
+            </div>
+            <div
+              className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 ${
+                estimatedProfit >= 0
+                  ? 'bg-emerald-500/10 border-emerald-500/30'
+                  : 'bg-red-500/10 border-red-500/30'
+              }`}
+            >
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">
+                  Total Bill Profit (Expected)
+                </div>
+                <div className="text-[11px] text-ink-subtle">
+                  Selling Value − Total Purchase Cost{estimatedGst > 0 ? ' (incl. GST)' : ''}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className={`font-display font-extrabold text-2xl font-mono ${estimatedProfit >= 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-danger'}`}>
+                  {estimatedProfit >= 0 ? '+' : ''}₹{estimatedProfit.toFixed(2)}
+                </div>
+                <div className={`text-[11px] font-bold ${estimatedProfit >= 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-danger'}`}>
+                  Margin: {profitMarginPct.toFixed(1)}%
+                </div>
+              </div>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
