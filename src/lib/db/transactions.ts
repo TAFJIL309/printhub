@@ -990,10 +990,25 @@ export async function recordPaymentWithAllocations(
     const amountPaise = toPaise(params.amountRupees);
     if (amountPaise <= 0) throw new Error('Payment amount must be greater than zero');
 
-    const count = Number(
-      (await db.prepare('SELECT COUNT(*) AS cnt FROM payments WHERE business_id = ?').get<{ cnt: number }>(params.businessId))?.cnt || 0
-    );
-    const payNum = `${params.partyType === 'customer' ? 'RCPT' : 'SPAY'}-${String(count + 1).padStart(5, '0')}`;
+    const prefix = params.partyType === 'customer' ? 'RCPT' : 'SPAY';
+    const existingPays = await db
+      .prepare('SELECT payment_number FROM payments WHERE business_id = ? AND payment_number LIKE ?')
+      .all<{ payment_number: string }>(params.businessId, `${prefix}-%`);
+    let maxSeq = 0;
+    const usedNums = new Set<string>();
+    const re = new RegExp(`^${prefix}-(\\d+)$`, 'i');
+    for (const r of existingPays) {
+      const pn = String(r.payment_number || '').trim();
+      usedNums.add(pn);
+      const m = re.exec(pn);
+      if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
+    }
+    let nextSeq = maxSeq + 1;
+    let payNum = `${prefix}-${String(nextSeq).padStart(5, '0')}`;
+    while (usedNums.has(payNum)) {
+      nextSeq += 1;
+      payNum = `${prefix}-${String(nextSeq).padStart(5, '0')}`;
+    }
     const paymentId = crypto.randomUUID();
     const direction = params.partyType === 'customer' ? 'in' : 'out';
 

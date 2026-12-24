@@ -96,10 +96,15 @@ export async function POST(req: Request) {
         if (!customerName || customerName.length < 2) {
           throw new Error('Customer Name is required to create a new print order.');
         }
-        const cCount = Number(
-          (await db.prepare('SELECT COUNT(*) AS c FROM customers WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0
-        );
-        const custCode = `CUST-${String(cCount + 1).padStart(4, '0')}`;
+        const existingCodes = await db
+          .prepare('SELECT customer_code FROM customers WHERE business_id = ?')
+          .all<{ customer_code: string }>(auth.user.businessId);
+        let maxCustSeq = 0;
+        for (const row of existingCodes) {
+          const m = /^CUST-(\d+)$/i.exec(String(row.customer_code || '').trim());
+          if (m) maxCustSeq = Math.max(maxCustSeq, Number(m[1]));
+        }
+        const custCode = `CUST-${String(maxCustSeq + 1).padStart(4, '0')}`;
         customerId = crypto.randomUUID();
         await db
           .prepare(
@@ -118,8 +123,34 @@ export async function POST(req: Request) {
         customerCreated = true;
       }
 
-      const count = Number((await db.prepare('SELECT COUNT(*) AS c FROM print_orders WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
-      const orderNumber = `PO-${count + 101}`;
+      // Pick a strictly unused PO number across print_orders AND advance payments (even after deletions!)
+      const [existingOrders, existingAdvPayments] = await Promise.all([
+        db.prepare('SELECT order_number FROM print_orders WHERE business_id = ?').all<{ order_number: string }>(auth.user.businessId),
+        db
+          .prepare("SELECT payment_number FROM payments WHERE business_id = ? AND payment_number LIKE 'ADV-PO-%'")
+          .all<{ payment_number: string }>(auth.user.businessId),
+      ]);
+      const usedOrderNums = new Set<string>();
+      const usedPayNums = new Set<string>();
+      let maxPoSeq = 100;
+      for (const r of existingOrders) {
+        const num = String(r.order_number || '').trim();
+        usedOrderNums.add(num);
+        const m = /^PO-(\d+)$/i.exec(num);
+        if (m) maxPoSeq = Math.max(maxPoSeq, Number(m[1]));
+      }
+      for (const r of existingAdvPayments) {
+        const pn = String(r.payment_number || '').trim();
+        usedPayNums.add(pn);
+        const m = /^ADV-PO-(\d+)(?:-\d+)?$/i.exec(pn);
+        if (m) maxPoSeq = Math.max(maxPoSeq, Number(m[1]));
+      }
+      let nextPoSeq = maxPoSeq + 1;
+      let orderNumber = `PO-${nextPoSeq}`;
+      while (usedOrderNums.has(orderNumber) || usedPayNums.has(`ADV-${orderNumber}`)) {
+        nextPoSeq += 1;
+        orderNumber = `PO-${nextPoSeq}`;
+      }
       const orderId = crypto.randomUUID();
       const amtPaise = toPaise(d.orderAmountRupees);
       const splitPays = (d.advancePayments || []).filter((p) => Number(p.amountRupees) > 0);
@@ -147,6 +178,13 @@ export async function POST(req: Request) {
         for (const sp of splitPays) {
           const spPaise = toPaise(sp.amountRupees);
           if (spPaise <= 0) continue;
+          let advPayNum = idx === 1 ? `ADV-${orderNumber}` : `ADV-${orderNumber}-${idx}`;
+          let bump = idx;
+          while (usedPayNums.has(advPayNum)) {
+            bump += 1;
+            advPayNum = `ADV-${orderNumber}-${bump}`;
+          }
+          usedPayNums.add(advPayNum);
           await db
             .prepare(
               `INSERT INTO payments (id, business_id, branch_id, payment_number, direction, party_type, party_id, method, amount_paise, notes, created_by)
@@ -156,7 +194,7 @@ export async function POST(req: Request) {
               crypto.randomUUID(),
               auth.user.businessId,
               branchId,
-              idx === 1 ? `ADV-${orderNumber}` : `ADV-${orderNumber}-${idx}`,
+              advPayNum,
               customerId,
               sp.method,
               spPaise,
@@ -166,12 +204,18 @@ export async function POST(req: Request) {
           idx++;
         }
       } else if (advPaise > 0) {
+        let advPayNum = `ADV-${orderNumber}`;
+        let bump = 1;
+        while (usedPayNums.has(advPayNum)) {
+          bump += 1;
+          advPayNum = `ADV-${orderNumber}-${bump}`;
+        }
         await db
           .prepare(
             `INSERT INTO payments (id, business_id, branch_id, payment_number, direction, party_type, party_id, method, amount_paise, notes, created_by)
              VALUES (?, ?, ?, ?, 'in', 'customer', ?, ?, ?, ?, ?)`
           )
-          .run(crypto.randomUUID(), auth.user.businessId, branchId, `ADV-${orderNumber}`, customerId, d.advanceMethod, advPaise, `Advance for ${orderNumber}`, auth.user.userId);
+          .run(crypto.randomUUID(), auth.user.businessId, branchId, advPayNum, customerId, d.advanceMethod, advPaise, `Advance for ${orderNumber}`, auth.user.userId);
       }
 
       await logAudit(db, { businessId: auth.user.businessId, userId: auth.user.userId, userName: auth.user.name, action: 'CREATE_PRINT_ORDER', entityType: 'print_order', entityId: orderId, details: { orderNumber, serviceType: d.serviceType, amtPaise, customerCreated } });
@@ -197,6 +241,11 @@ export async function DELETE(req: Request) {
     if (!po) return NextResponse.json({ error: 'Print order not found' }, { status: 404 });
     await db.transaction(async () => {
       await db.prepare('DELETE FROM production_jobs WHERE print_order_id = ?').run(id);
+      if (!po.sale_id) {
+        await db
+          .prepare('DELETE FROM payments WHERE business_id = ? AND (payment_number = ? OR payment_number LIKE ?)')
+          .run(auth.user.businessId, `ADV-${po.order_number}`, `ADV-${po.order_number}-%`);
+      }
       await db.prepare('DELETE FROM print_orders WHERE id = ? AND business_id = ?').run(id, auth.user.businessId);
       await logAudit(db, {
         businessId: auth.user.businessId,
