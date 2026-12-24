@@ -149,32 +149,33 @@ export default function ProductsPage() {
         }
       />
 
-      <Card className="p-3.5 flex gap-2.5">
-        <div className="relative flex-1">
+      <Card className="p-3 sm:p-3.5 flex gap-2">
+        <div className="relative flex-1 min-w-0">
           <Search className="h-4 w-4 text-ink-subtle absolute left-3 top-3" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder="Search name, SKU, barcode or brand..." className="pl-9" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} placeholder="Search name, SKU, barcode..." className="pl-9 text-xs sm:text-sm" />
         </div>
-        <Button variant="outline" onClick={load}>Search</Button>
+        <Button variant="outline" onClick={load} className="shrink-0 px-3 sm:px-4">Search</Button>
       </Card>
 
       {lowProducts.length > 0 && (
-        <Card className="p-4 border-amber-500/40 bg-amber-500/10 space-y-2">
+        <Card className="p-3.5 sm:p-4 border-amber-500/40 bg-amber-500/10 space-y-2 overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm font-bold text-amber-900 dark:text-amber-100">
-              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-              Low Stock Warning ({lowProducts.length}) — 5 se kam pcs bache hain!
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-amber-900 dark:text-amber-100 min-w-0">
+              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span className="truncate">Low Stock Warning ({lowProducts.length}) — 5 se kam!</span>
             </div>
-            <Link href="/inventory" className="text-xs font-semibold text-electric-blue hover:underline">Manage Inventory →</Link>
+            <Link href="/inventory" className="text-xs font-semibold text-electric-blue hover:underline shrink-0">Manage Inventory →</Link>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5">
             {lowProducts.map((p) => (
               <Link
                 key={String(p.id)}
                 href={`/products/${p.id}`}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-surface-card border border-amber-500/35 text-ink hover:border-electric-blue"
+                className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-xl text-[11.5px] font-semibold bg-surface-card border border-amber-500/35 text-ink hover:border-electric-blue"
               >
-                {String(p.name)} <span className="font-mono font-bold text-danger">({Number(p.current_stock || 0)} {String(p.unit)})</span>
-                <Pencil className="h-3 w-3 text-electric-blue" />
+                <span className="truncate min-w-0">{String(p.name)}</span>
+                <span className="font-mono font-bold text-danger shrink-0 whitespace-nowrap">({Number(p.current_stock || 0)} {String(p.unit)})</span>
+                <Pencil className="h-3 w-3 text-electric-blue shrink-0" />
               </Link>
             ))}
           </div>

@@ -89,22 +89,22 @@ export default function InventoryPage() {
             </div>
             <Badge tone="red">{lowRows.filter((r) => Number(r.qty_on_hand) <= 0).length} Out of Stock</Badge>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-1.5">
             {lowRows.map((r) => {
               const qty = Number(r.qty_on_hand || 0);
               return (
                 <Link
                   key={String(r.id)}
                   href={`/products/${r.item_id}`}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all hover:opacity-85 ${
+                  className={`inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-xl text-[11.5px] font-semibold border transition-all hover:opacity-85 ${
                     qty <= 0
                       ? 'bg-red-500/15 border-red-500/35 text-red-700 dark:text-red-300'
                       : 'bg-surface-card border-amber-500/35 text-ink'
                   }`}
                 >
-                  <span>{String(r.name)}</span>
-                  <span className="font-mono font-bold">({qty} {String(r.unit)})</span>
-                  <Pencil className="h-3 w-3 text-electric-blue" />
+                  <span className="truncate min-w-0">{String(r.name)}</span>
+                  <span className="font-mono font-bold shrink-0 whitespace-nowrap">({qty} {String(r.unit)})</span>
+                  <Pencil className="h-3 w-3 text-electric-blue shrink-0" />
                 </Link>
               );
             })}

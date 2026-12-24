@@ -629,7 +629,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <ChevronDown className={cn('h-3.5 w-3.5 text-ink-subtle transition-transform', langMenuOpen && 'rotate-180')} />
               </button>
               {langMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-36 rounded-xl border border-surface-border bg-surface-card shadow-glass p-1 z-50 animate-fade-up">
+                <div className="absolute right-0 mt-1.5 w-36 max-w-[calc(100vw-24px)] rounded-xl border border-surface-border bg-surface-card shadow-glass p-1 z-50 animate-fade-up">
                   {(
                     [
                       { code: 'en', short: 'EN', label: 'English' },
@@ -693,7 +693,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
 
               {themeMenuOpen && (
-                <div className="absolute right-0 mt-2 w-[276px] max-w-[92vw] rounded-2xl border border-surface-border bg-surface-card shadow-glass overflow-hidden z-50 animate-fade-up">
+                <div className="fixed left-3 right-3 top-16 max-h-[80vh] overflow-y-auto sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-[276px] sm:max-w-[calc(100vw-24px)] rounded-2xl border border-surface-border bg-surface-card shadow-glass overflow-x-hidden z-50 animate-fade-up">
                   <div className="cmyk-bar w-full" />
                   <div className="p-3.5 space-y-3.5">
                     <div className="flex items-center justify-between">

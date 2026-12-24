@@ -135,6 +135,8 @@ select optgroup {
 
 html,
 body {
+  overflow-x: clip;
+  max-width: 100%;
   background-color: var(--surface);
   background-image:
     radial-gradient(at 0% 0%, var(--accent-soft) 0px, transparent 44%),
