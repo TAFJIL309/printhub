@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Loader2, Save, Sparkles } from 'lucide-react';
+import { ArrowLeft, ImagePlus, Loader2, Save } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
 import { Button, Card, Input, Label, NumericInput, PageHeader, Select, Textarea } from '@/components/ui/primitives';
 
@@ -110,14 +110,14 @@ export default function AddProductPage() {
               {form.imageUrl ? (
                 <img src={form.imageUrl} alt={form.name || 'Preview'} className="w-full h-full object-cover" />
               ) : (
-                <Sparkles className="h-6 w-6 text-purple/60" />
+                <ImagePlus className="h-6 w-6 text-ink-subtle" />
               )}
             </div>
             <div className="space-y-1.5 flex-1 min-w-[200px]">
-              <div className="text-xs font-bold text-ink">Product Photo (Auto-Generate from Product Name)</div>
+              <div className="text-xs font-semibold text-ink">Product Photo (Auto-Generate from Product Name)</div>
               <p className="text-[11px] text-ink-subtle">Product name likhne ke baad button dabayein — studio white-background photo apne aap ban jayegi.</p>
               <Button type="button" variant="outline" size="sm" onClick={handleAutoImage} disabled={generatingImg}>
-                {generatingImg ? <Loader2 className="h-3.5 w-3.5 animate-spin text-purple" /> : <Sparkles className="h-3.5 w-3.5 text-purple" />}
+                {generatingImg ? <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-muted" /> : <ImagePlus className="h-3.5 w-3.5 text-ink-muted" />}
                 {generatingImg ? 'Generating Photo...' : form.imageUrl ? 'Regenerate Photo' : 'Auto Generate Photo'}
               </Button>
             </div>

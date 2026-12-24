@@ -13,7 +13,7 @@ import {
   Mail,
   Moon,
   ShieldCheck,
-  Sparkles,
+  Store,
   Sun,
 } from 'lucide-react';
 import { PrintHubLogo } from '@/components/brand/PrintHubLogo';
@@ -180,17 +180,15 @@ function LoginContent() {
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-12 bg-surface">
       {/* Left Brand Showcase Panel */}
-      <div className="hidden lg:flex lg:col-span-6 relative bg-[#020B24] text-white flex-col justify-between p-10 overflow-hidden">
-        <div className="absolute -top-24 -left-24 h-80 w-80 rounded-full bg-cyan-500/20 blur-3xl pointer-events-none" />
-        <div className="absolute bottom-10 -right-20 h-96 w-96 rounded-full bg-magenta/20 blur-3xl pointer-events-none" />
-        <div className="absolute top-1/2 left-1/3 h-64 w-64 rounded-full bg-electric-blue/15 blur-3xl pointer-events-none" />
+      <div className="hidden lg:flex lg:col-span-6 relative bg-[#101215] text-zinc-100 flex-col justify-between p-10 overflow-hidden border-r border-zinc-800">
+        <div className="cmyk-bar absolute top-0 left-0 right-0" />
 
         <div className="relative z-10 flex items-center justify-between">
           <PrintHubLogo darkText showSubline />
         </div>
 
         <div className="relative z-10 space-y-6 my-auto py-8">
-          <div className="rounded-[20px] overflow-hidden border border-white/15 bg-[#020B24] shadow-[0_24px_60px_rgba(0,0,0,0.45)]">
+          <div className="rounded-[10px] overflow-hidden border border-zinc-800 bg-[#0E131B]">
             <img
               src="/images/print-hub-hero-banner.jpg"
               alt="PRINT HUB — All Types of Printing Solutions | Barhi, Jharkhand"
@@ -201,29 +199,29 @@ function LoginContent() {
           </div>
 
           <div className="space-y-3">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/25 text-xs font-semibold text-cyan-200">
-              <ShieldCheck className="h-3.5 w-3.5" /> One-Tap Google Login · Auto-Update
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-zinc-900 border border-zinc-700 text-[11px] font-mono text-zinc-300">
+              <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" /> Authorized Google Sign-In
             </div>
-            <h2 className="font-display font-extrabold text-3xl leading-tight tracking-tight">
-              Your Complete Print Shop Command Center
+            <h2 className="font-display font-semibold text-2xl sm:text-3xl leading-tight tracking-[-0.02em] text-white">
+              Complete Print Shop Operations
             </h2>
-            <p className="text-sm text-slate-300 max-w-lg leading-relaxed">
-              Flex sq.ft POS billing, GST invoicing, print order workflow, roll inventory, digital khata, and double-entry accounting — synced securely in real time.
+            <p className="text-sm text-zinc-400 max-w-lg leading-relaxed">
+              Flex sq.ft POS billing, GST invoicing, print order workflow, inventory, digital khata, and double-entry accounting — synced live.
             </p>
           </div>
 
           <div className="grid grid-cols-3 gap-3 max-w-lg">
-            <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3.5 backdrop-blur-sm">
-              <div className="font-display font-bold text-xl text-cyan">44+</div>
-              <div className="text-[11px] text-slate-300 mt-0.5">Print Services</div>
+            <div className="rounded-[8px] bg-zinc-900 border border-zinc-800 p-3.5">
+              <div className="font-mono font-semibold text-lg text-white">44+</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Print Services</div>
             </div>
-            <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3.5 backdrop-blur-sm">
-              <div className="font-display font-bold text-xl text-magenta">Always</div>
-              <div className="text-[11px] text-slate-300 mt-0.5">Stay Logged In</div>
+            <div className="rounded-[8px] bg-zinc-900 border border-zinc-800 p-3.5">
+              <div className="font-mono font-semibold text-lg text-white">Live</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">Cloud Sync</div>
             </div>
-            <div className="rounded-2xl bg-white/[0.06] border border-white/10 p-3.5 backdrop-blur-sm">
-              <div className="font-display font-bold text-xl text-golden-yellow">3</div>
-              <div className="text-[11px] text-slate-300 mt-0.5">EN / हिं / Hinglish</div>
+            <div className="rounded-[8px] bg-zinc-900 border border-zinc-800 p-3.5">
+              <div className="font-mono font-semibold text-lg text-white">3</div>
+              <div className="text-[11px] text-zinc-400 mt-0.5">EN / हिं / Hinglish</div>
             </div>
           </div>
         </div>
@@ -277,18 +275,18 @@ function LoginContent() {
           {setupRequired && (
             <Link
               href="/setup"
-              className="flex items-center justify-between gap-3 p-4 rounded-2xl bg-gradient-to-r from-emerald-500/15 to-teal-500/10 border border-emerald-500/30 hover:border-emerald-500/50 transition-all group"
+              className="flex items-center justify-between gap-3 p-3.5 rounded-[8px] bg-surface-card border border-surface-border hover:border-ink-subtle/50 transition-colors group"
             >
               <div className="flex items-center gap-3">
-                <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-500 flex items-center justify-center text-white shrink-0">
-                  <Sparkles className="h-4 w-4" />
+                <div className="h-8 w-8 rounded-[6px] bg-ink text-surface-card flex items-center justify-center shrink-0">
+                  <Store className="h-4 w-4" />
                 </div>
                 <div>
-                  <div className="text-xs font-bold text-ink">First-time setup required</div>
+                  <div className="text-xs font-semibold text-ink">First-time setup required</div>
                   <div className="text-[11px] text-ink-subtle">Create your Owner account to initialize your shop</div>
                 </div>
               </div>
-              <ArrowRight className="h-4 w-4 text-emerald-600 dark:text-emerald-400 group-hover:translate-x-0.5 transition-transform shrink-0" />
+              <ArrowRight className="h-4 w-4 text-ink-muted shrink-0" />
             </Link>
           )}
 

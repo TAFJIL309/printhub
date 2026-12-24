@@ -888,7 +888,7 @@ export default function PosBillingPage() {
                             <img src={String(s.image_url)} alt={String(s.name)} loading="lazy" decoding="async" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200" />
                           </div>
                         ) : (
-                          <div className="h-10 rounded-xl bg-gradient-to-br from-cyan/15 via-blue-500/10 to-magenta/15 flex items-center justify-center mb-2">
+                          <div className="h-10 rounded-[7px] bg-surface-low border border-surface-border flex items-center justify-center mb-2">
                             <Printer className="h-5 w-5 text-electric-blue" />
                           </div>
                         )}
@@ -953,7 +953,7 @@ export default function PosBillingPage() {
       {/* Mobile Floating Cart Button */}
       <button
         onClick={() => setMobileCartOpen(true)}
-        className="lg:hidden fixed bottom-20 left-4 right-4 z-30 h-14 px-4 rounded-2xl bg-gradient-to-r from-deep-navy via-slate-900 to-blue-950 border border-white/10 text-white shadow-glass flex items-center justify-between font-semibold text-sm active:scale-[0.98] transition-transform"
+        className="lg:hidden fixed bottom-16 left-3 right-3 z-30 h-12 px-4 rounded-[8px] bg-ink text-surface-card border border-surface-border shadow-glass flex items-center justify-between font-semibold text-sm active:opacity-90 transition-opacity"
       >
         <span className="flex items-center gap-2">
           <Wallet className="h-4 w-4 text-cyan" /> {cart.length} item(s) in Cart
@@ -1016,7 +1016,7 @@ export default function PosBillingPage() {
         maxWidth="max-w-md"
       >
         <div className="space-y-4 text-center">
-          <div className="rounded-2xl bg-gradient-to-br from-blue-500/10 via-cyan/10 to-emerald-500/10 border border-electric-blue/25 p-3">
+          <div className="rounded-[8px] bg-surface-low border border-surface-border p-3">
             <div className="text-[11px] uppercase tracking-wider font-bold text-ink-subtle">Payable UPI Amount</div>
             <div className="font-display font-extrabold text-3xl text-electric-blue dark:text-cyan tabular-nums mt-0.5">
               {formatINR(totals.upiQrAmountPaise, true)}

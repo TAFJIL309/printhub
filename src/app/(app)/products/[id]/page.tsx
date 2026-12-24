@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { AlertTriangle, ArrowLeft, Camera, Loader2, Save, Sparkles } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Camera, ImagePlus, Loader2, Save } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
 import { formatDateTimeIST, formatINR } from '@/lib/format';
 import { optimizeImageForUpload } from '@/lib/image-optimize';
@@ -195,7 +195,7 @@ export default function ProductDetailPage() {
             <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handlePhotoUpload(f); }} />
           </label>
           <Button variant="outline" size="sm" className="w-full" disabled={generating || !canEdit} onClick={() => handleAutoImage(p)}>
-            {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin text-purple" /> : <Sparkles className="h-3.5 w-3.5 text-purple" />}
+            {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-muted" /> : <ImagePlus className="h-3.5 w-3.5 text-ink-muted" />}
             {generating ? 'Generating Photo...' : p.image_url ? 'Regenerate Auto Photo' : 'Auto Generate Photo'}
           </Button>
           <div className="pt-3 border-t border-surface-border text-center">

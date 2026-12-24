@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Mic, Send, Sparkles } from 'lucide-react';
+import { Mic, Send, Shield } from 'lucide-react';
 import { Badge, Button, Card, Input, PageHeader } from '@/components/ui/primitives';
 
 interface ChatMsg {
@@ -82,9 +82,9 @@ export default function AiAssistantPage() {
   return (
     <div className="space-y-4 max-w-4xl mx-auto">
       <PageHeader
-        title="PRINT HUB AI Assistant"
-        subtitle="Natural-language insights in English, Hindi & Hinglish powered strictly by your authorized business records"
-        badge={<Badge tone="purple"><Sparkles className="h-3 w-3" /> Read-Only Safe Mode</Badge>}
+        title="Business Assistant"
+        subtitle="Ask questions in English, Hindi & Hinglish using your live shop records"
+        badge={<Badge tone="slate"><Shield className="h-3 w-3" /> Read-Only</Badge>}
       />
 
       <Card className="p-4 sm:p-5 space-y-4 min-h-[420px] flex flex-col">

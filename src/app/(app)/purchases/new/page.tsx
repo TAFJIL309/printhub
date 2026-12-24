@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Camera, FileSpreadsheet, FileText, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Camera, FileSpreadsheet, FileText, Loader2, Plus, ScanLine, Trash2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useApp } from '@/components/providers/AppProvider';
 import { todayISOIST } from '@/lib/format';
@@ -270,11 +270,11 @@ export default function NewPurchasePage() {
       />
 
       {/* Smart Bill Scanner */}
-      <Card className="p-5 bg-gradient-to-br from-blue-500/5 via-cyan/5 to-purple/5 border-electric-blue/25 space-y-3">
+      <Card className="p-5 bg-surface-card border-surface-border space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="font-display font-bold text-sm text-ink flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4 text-electric-blue" /> Smart Bill Scanner (Auto Supplier + Items + Inventory)
+            <h3 className="font-display font-semibold text-sm text-ink flex items-center gap-1.5">
+              <ScanLine className="h-4 w-4 text-ink-muted" /> Smart Bill Scanner (Supplier + Items + Inventory)
             </h3>
             <p className="text-[11px] text-ink-subtle mt-0.5">
               Bill PDF, Excel/CSV ya Camera Photo sirf scan hota hai (0 MB cloud file upload) — supplier name, mobile, GSTIN, invoice # aur saare items automatically fill hokar text data ke roop me save honge.

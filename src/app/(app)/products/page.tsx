@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { AlertTriangle, Camera, Download, Loader2, Pencil, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
+import { AlertTriangle, Camera, Download, ImagePlus, Loader2, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { formatINR } from '@/lib/format';
 import { downloadCsv, downloadExcel, downloadPdfTable } from '@/lib/export';
@@ -238,13 +238,12 @@ export default function ProductsPage() {
                             variant="outline"
                             disabled={generatingId === String(p.id)}
                             onClick={() => handleAutoImage(p)}
-                            title={`Auto generate studio photo for ${String(p.name)}`}
-                            className="text-purple"
+                            title={`Auto generate product photo for ${String(p.name)}`}
                           >
                             {generatingId === String(p.id) ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
                             ) : (
-                              <Sparkles className="h-3.5 w-3.5" />
+                              <ImagePlus className="h-3.5 w-3.5 text-ink-muted" />
                             )}
                             <span className="hidden xl:inline">{generatingId === String(p.id) ? 'Generating...' : 'Auto Photo'}</span>
                           </Button>
@@ -293,7 +292,7 @@ export default function ProductsPage() {
                         onClick={() => handleAutoImage(p)}
                         title="Auto Photo"
                       >
-                        {generatingId === String(p.id) ? <Loader2 className="h-3.5 w-3.5 animate-spin text-purple" /> : <Sparkles className="h-3.5 w-3.5 text-purple" />}
+                        {generatingId === String(p.id) ? <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-muted" /> : <ImagePlus className="h-3.5 w-3.5 text-ink-muted" />}
                       </Button>
                     )}
                     <Link href={`/products/${p.id}`}><Button size="icon" variant="outline" title="Edit"><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button></Link>

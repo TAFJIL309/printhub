@@ -22,22 +22,22 @@ export function Button({
 }: ButtonProps) {
   const variants: Record<string, string> = {
     primary: 'accent-btn',
-    secondary: 'bg-deep-navy dark:bg-slate-700 hover:bg-slate-800 text-white shadow-sm',
-    emerald: 'bg-emerald-green hover:bg-emerald-600 text-white shadow-sm shadow-emerald-500/20',
+    secondary: 'bg-ink text-surface-card hover:opacity-90',
+    emerald: 'bg-emerald-green hover:bg-emerald-800 text-white',
     outline: 'bg-surface-card border border-surface-border hover:bg-surface-high text-ink',
     ghost: 'hover:bg-surface-high text-ink-muted hover:text-ink',
-    danger: 'bg-danger hover:bg-red-600 text-white shadow-sm shadow-red-500/20',
+    danger: 'bg-danger hover:bg-red-700 text-white',
   };
   const sizes: Record<string, string> = {
-    sm: 'h-8 px-3 text-xs rounded-[10px]',
-    md: 'h-10 px-4 text-sm rounded-[12px]',
-    lg: 'h-12 px-5 text-sm font-semibold rounded-[14px]',
-    icon: 'h-9 w-9 p-0 rounded-[10px]',
+    sm: 'h-8 px-3 text-xs rounded-[6px]',
+    md: 'h-9 px-3.5 text-[13px] rounded-[7px]',
+    lg: 'h-11 px-4 text-sm font-semibold rounded-[7px]',
+    icon: 'h-8 w-8 p-0 rounded-[6px]',
   };
   return (
     <button
       className={cn(
-        'inline-flex items-center justify-center gap-2 font-medium transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 disabled:pointer-events-none select-none',
+        'inline-flex items-center justify-center gap-1.5 font-medium transition-colors duration-100 active:translate-y-[0.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 disabled:pointer-events-none select-none',
         variants[variant],
         sizes[size],
         className
@@ -55,7 +55,7 @@ export function Card({
   return (
     <div
       className={cn(
-        'bg-surface-card border border-surface-border dark:border-slate-700/65 rounded-card studio-card transition-all duration-200',
+        'bg-surface-card border border-surface-border rounded-card studio-card transition-shadow duration-150',
         className
       )}
       {...props}
@@ -69,7 +69,7 @@ export function Input({ className, ...props }: React.InputHTMLAttributes<HTMLInp
   return (
     <input
       className={cn(
-        'w-full h-10 px-3.5 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink placeholder:text-ink-subtle focus:outline-none accent-focus transition-all',
+        'w-full h-9 px-3 rounded-[7px] bg-surface-card border border-surface-border text-[13px] text-ink placeholder:text-ink-subtle focus:outline-none accent-focus transition-colors',
         className
       )}
       {...props}
@@ -161,7 +161,7 @@ export function Select({ className, children, ...props }: React.SelectHTMLAttrib
   return (
     <select
       className={cn(
-        'w-full h-10 px-3 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink focus:outline-none accent-focus transition-all',
+        'w-full h-9 px-2.5 rounded-[7px] bg-surface-card border border-surface-border text-[13px] text-ink focus:outline-none accent-focus transition-colors',
         className
       )}
       {...props}
@@ -175,7 +175,7 @@ export function Textarea({ className, ...props }: React.TextareaHTMLAttributes<H
   return (
     <textarea
       className={cn(
-        'w-full p-3 rounded-[12px] bg-surface-card border border-surface-border text-sm text-ink placeholder:text-ink-subtle focus:outline-none accent-focus transition-all',
+        'w-full p-2.5 rounded-[7px] bg-surface-card border border-surface-border text-[13px] text-ink placeholder:text-ink-subtle focus:outline-none accent-focus transition-colors',
         className
       )}
       {...props}
@@ -185,7 +185,7 @@ export function Textarea({ className, ...props }: React.TextareaHTMLAttributes<H
 
 export function Label({ className, children, ...props }: React.LabelHTMLAttributes<HTMLLabelElement>) {
   return (
-    <label className={cn('block text-xs font-semibold text-ink-muted mb-1.5', className)} {...props}>
+    <label className={cn('block text-[11.5px] font-medium text-ink-muted mb-1', className)} {...props}>
       {children}
     </label>
   );
@@ -201,19 +201,19 @@ export function Badge({
   className?: string;
 }) {
   const tones: Record<string, string> = {
-    blue: 'bg-blue-500/15 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300 border-blue-500/25',
-    cyan: 'bg-cyan-500/15 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300 border-cyan-500/25',
-    magenta: 'bg-pink-500/15 dark:bg-pink-500/20 text-pink-700 dark:text-pink-300 border-pink-500/25',
-    yellow: 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/25',
-    green: 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-500/25',
-    red: 'bg-red-500/15 dark:bg-red-500/20 text-red-700 dark:text-red-300 border-red-500/25',
-    purple: 'bg-purple-500/15 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300 border-purple-500/25',
-    slate: 'bg-slate-500/15 dark:bg-slate-500/20 text-slate-700 dark:text-slate-300 border-slate-500/25',
+    blue: 'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30',
+    cyan: 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+    magenta: 'bg-pink-50 text-pink-800 border-pink-200 dark:bg-pink-500/15 dark:text-pink-300 dark:border-pink-500/30',
+    yellow: 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+    green: 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
+    red: 'bg-red-50 text-red-800 border-red-200 dark:bg-red-500/15 dark:text-red-300 dark:border-red-500/30',
+    purple: 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30',
+    slate: 'bg-surface-high text-ink-muted border-surface-border',
   };
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap',
+        'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] text-[10.5px] font-medium border whitespace-nowrap leading-tight',
         tones[tone],
         className
       )}
@@ -241,22 +241,22 @@ export function Modal({
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 no-print">
-      <div className="fixed inset-0 bg-slate-950/55 backdrop-blur-sm" onClick={onClose} />
+      <div className="fixed inset-0 bg-black/45" onClick={onClose} />
       <div
         className={cn(
-          'relative w-full bg-surface-card border border-surface-border rounded-t-[24px] sm:rounded-[20px] shadow-glass max-h-[92vh] flex flex-col animate-fade-up z-10',
+          'relative w-full bg-surface-card border border-surface-border rounded-t-[14px] sm:rounded-[10px] shadow-glass max-h-[92vh] flex flex-col animate-fade-up z-10',
           maxWidth
         )}
       >
-        <div className="flex items-start justify-between p-5 border-b border-surface-border shrink-0">
+        <div className="flex items-start justify-between px-5 py-3.5 border-b border-surface-border shrink-0">
           <div>
-            <h3 className="font-display font-bold text-lg text-ink">{title}</h3>
+            <h3 className="font-display font-semibold text-base text-ink tracking-tight">{title}</h3>
             {subtitle && <p className="text-xs text-ink-subtle mt-0.5">{subtitle}</p>}
           </div>
           <button
             onClick={onClose}
             aria-label="Close modal"
-            className="h-8 w-8 rounded-full flex items-center justify-center hover:bg-surface-high text-ink-muted"
+            className="h-7 w-7 rounded-[6px] flex items-center justify-center hover:bg-surface-high text-ink-muted"
           >
             <X className="h-4 w-4" />
           </button>
@@ -279,33 +279,23 @@ export function PageHeader({
   badge?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 mb-5 border-b border-surface-border">
       <div>
         <div className="flex items-center gap-2.5 flex-wrap">
-          <span
-            aria-hidden="true"
-            className="hidden sm:grid grid-cols-2 gap-[2.5px] shrink-0 mt-0.5"
-            title="CMYK Studio"
-          >
-            <span className="h-[6px] w-[6px] rounded-[2px] bg-cyan" />
-            <span className="h-[6px] w-[6px] rounded-[2px] bg-magenta" />
-            <span className="h-[6px] w-[6px] rounded-[2px] bg-amber-400" />
-            <span className="h-[6px] w-[6px] rounded-[2px]" style={{ backgroundColor: 'var(--accent)' }} />
-          </span>
-          <h1 className="font-display font-bold text-2xl sm:text-[26px] tracking-tight text-ink">
+          <h1 className="font-display font-semibold text-xl sm:text-[22px] tracking-[-0.02em] text-ink leading-tight">
             {title}
           </h1>
           {badge}
         </div>
-        {subtitle && <p className="text-sm text-ink-subtle mt-0.5 sm:pl-[24px]">{subtitle}</p>}
+        {subtitle && <p className="text-[13px] text-ink-subtle mt-1">{subtitle}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2 flex-wrap">{actions}</div>}
+      {actions && <div className="flex items-center gap-1.5 flex-wrap">{actions}</div>}
     </div>
   );
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn('skeleton rounded-xl h-6 w-full', className)} />;
+  return <div className={cn('skeleton rounded-[7px] h-6 w-full', className)} />;
 }
 
 export function EmptyState({
@@ -320,12 +310,12 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center text-center py-12 px-6 bg-surface-card border border-dashed border-surface-border rounded-card">
-      <div className="h-14 w-14 rounded-2xl bg-gradient-to-br from-blue-500/15 via-cyan-500/10 to-purple-500/15 border border-electric-blue/20 text-electric-blue dark:text-cyan-300 flex items-center justify-center mb-4">
+    <div className="flex flex-col items-center justify-center text-center py-10 px-6 bg-surface-card border border-dashed border-surface-border rounded-card">
+      <div className="h-10 w-10 rounded-[8px] bg-surface-low border border-surface-border text-ink-subtle flex items-center justify-center mb-3">
         {icon}
       </div>
-      <h4 className="font-display font-bold text-base text-ink">{title}</h4>
-      <p className="text-sm text-ink-subtle max-w-sm mt-1">{description}</p>
+      <h4 className="font-display font-semibold text-sm text-ink">{title}</h4>
+      <p className="text-xs text-ink-subtle max-w-sm mt-1">{description}</p>
       {action && <div className="mt-4">{action}</div>}
     </div>
   );

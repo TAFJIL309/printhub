@@ -652,7 +652,7 @@ export default function PrintOrdersPage() {
               <Button
                 size="sm"
                 onClick={() => setActiveTab('studio')}
-                className="whitespace-nowrap bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white border-0 shadow-sm"
+                className="whitespace-nowrap bg-emerald-green hover:bg-emerald-800 text-white border-0"
               >
                 <Plus className="h-4 w-4" /> New Print Order
               </Button>
@@ -752,7 +752,7 @@ export default function PrintOrdersPage() {
             onClick={() => setActiveTab('studio')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
               activeTab === 'studio'
-                ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-sm'
+                ? 'bg-emerald-green text-white'
                 : 'text-ink-subtle hover:text-ink'
             }`}
           >
@@ -774,7 +774,7 @@ export default function PrintOrdersPage() {
             <Card className="p-5 sm:p-6 space-y-4 border-emerald-500/25">
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-surface-border">
                 <div className="flex items-center gap-2.5">
-                  <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white flex items-center justify-center shrink-0">
+                  <div className="h-9 w-9 rounded-[7px] bg-surface-high border border-surface-border text-ink flex items-center justify-center shrink-0">
                     <ClipboardList className="h-4 w-4" />
                   </div>
                   <div>
@@ -1234,7 +1234,7 @@ export default function PrintOrdersPage() {
                   type="submit"
                   size="lg"
                   disabled={submitting}
-                  className="w-full h-11 bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white border-0 shadow-sm"
+                  className="w-full h-11 bg-emerald-green hover:bg-emerald-800 text-white border-0"
                 >
                   <Plus className="h-4 w-4" />
                   {submitting ? 'Saving Order & Design...' : 'Save Print Order & Job Card'}
@@ -1275,7 +1275,7 @@ export default function PrintOrdersPage() {
               <Button
                 size="sm"
                 onClick={() => setActiveTab('studio')}
-                className="bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white border-0"
+                className="bg-emerald-green hover:bg-emerald-800 text-white border-0"
               >
                 <Plus className="h-4 w-4" /> New Print Order
               </Button>

@@ -14,13 +14,13 @@ import {
   Keyboard,
   LogOut,
   Menu,
+  MessageSquareText,
   Monitor,
   Moon,
   Palette,
   Plus,
   RotateCcw,
   Search,
-  Sparkles,
   Sun,
   User,
   WifiOff,
@@ -38,55 +38,12 @@ function NavIcon({ name, className }: { name: string; className?: string }) {
   return <IconComp className={className} />;
 }
 
-const GROUP_ICON_STYLES: Record<string, { idle: string; darkIdle: string; active: string }> = {
-  core: {
-    idle: 'bg-blue-500/15 dark:bg-blue-500/20 text-electric-blue dark:text-blue-300',
-    darkIdle: 'bg-blue-500/20 text-blue-300',
-    active: 'bg-gradient-to-br from-electric-blue to-cyan text-white shadow-sm shadow-blue-500/40',
-  },
-  production: {
-    idle: 'bg-pink-500/15 dark:bg-pink-500/20 text-magenta dark:text-pink-300',
-    darkIdle: 'bg-pink-500/20 text-pink-300',
-    active: 'bg-gradient-to-br from-magenta to-purple text-white shadow-sm shadow-pink-500/40',
-  },
-  catalog: {
-    idle: 'bg-cyan-500/15 dark:bg-cyan-500/20 text-cyan-700 dark:text-cyan-300',
-    darkIdle: 'bg-cyan-500/20 text-cyan-300',
-    active: 'bg-gradient-to-br from-cyan to-electric-blue text-white shadow-sm shadow-cyan-500/40',
-  },
-  parties: {
-    idle: 'bg-emerald-500/15 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300',
-    darkIdle: 'bg-emerald-500/20 text-emerald-300',
-    active: 'bg-gradient-to-br from-emerald-green to-teal-500 text-white shadow-sm shadow-emerald-500/40',
-  },
-  finance: {
-    idle: 'bg-amber-500/15 dark:bg-amber-500/20 text-amber-700 dark:text-amber-300',
-    darkIdle: 'bg-amber-500/20 text-amber-300',
-    active: 'bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-sm shadow-amber-500/40',
-  },
-  team: {
-    idle: 'bg-indigo-500/15 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300',
-    darkIdle: 'bg-indigo-500/20 text-indigo-300',
-    active: 'bg-gradient-to-br from-indigo-500 to-blue-600 text-white shadow-sm shadow-indigo-500/40',
-  },
-  intel: {
-    idle: 'bg-purple-500/15 dark:bg-purple-500/20 text-purple-700 dark:text-purple-300',
-    darkIdle: 'bg-purple-500/20 text-purple-300',
-    active: 'bg-gradient-to-br from-purple to-magenta text-white shadow-sm shadow-purple-500/40',
-  },
-  system: {
-    idle: 'bg-slate-500/15 dark:bg-slate-500/20 text-slate-600 dark:text-slate-300',
-    darkIdle: 'bg-slate-500/25 text-slate-300',
-    active: 'bg-gradient-to-br from-slate-700 to-slate-900 dark:from-blue-500 dark:to-indigo-600 text-white shadow-sm',
-  },
-};
-
 const ACCENT_PRESETS: Array<{ id: AccentMode; name: string; swatch: string; ring: string }> = [
-  { id: 'cmyk', name: 'Royal CMYK', swatch: '#2563EB', ring: 'rgba(37, 99, 235, 0.35)' },
-  { id: 'ivory', name: 'Ivory Teal', swatch: '#0E7490', ring: 'rgba(14, 116, 144, 0.35)' },
-  { id: 'emerald', name: 'Emerald', swatch: '#059669', ring: 'rgba(5, 150, 105, 0.35)' },
-  { id: 'violet', name: 'Violet', swatch: '#7C3AED', ring: 'rgba(124, 58, 237, 0.35)' },
-  { id: 'rose', name: 'Magenta', swatch: '#DB2777', ring: 'rgba(219, 39, 119, 0.35)' },
+  { id: 'cmyk', name: 'Press Cobalt', swatch: '#1D4ED8', ring: 'rgba(29, 78, 216, 0.28)' },
+  { id: 'ivory', name: 'Slate Teal', swatch: '#0F766E', ring: 'rgba(15, 118, 110, 0.28)' },
+  { id: 'emerald', name: 'Forest', swatch: '#047857', ring: 'rgba(4, 120, 87, 0.28)' },
+  { id: 'violet', name: 'Indigo', swatch: '#4F46E5', ring: 'rgba(79, 70, 229, 0.28)' },
+  { id: 'rose', name: 'Process Magenta', swatch: '#BE185D', ring: 'rgba(190, 24, 93, 0.28)' },
 ];
 
 const SIMPLE_HREFS = [
@@ -326,15 +283,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const quickItems = useMemo(
     () => [
-      { label: 'New POS Bill', href: '/pos', icon: 'ShoppingCart', color: 'bg-gradient-to-br from-electric-blue to-cyan text-white shadow-sm' },
-      { label: 'New Print Order', href: '/orders?new=1', icon: 'Printer', color: 'bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-sm' },
-      { label: 'Flex Calculator', href: '/flex-calculator', icon: 'Ruler', color: 'bg-cyan-500/15 text-cyan' },
-      { label: 'Add Product', href: '/products/new', icon: 'PackagePlus', color: 'bg-emerald-500/15 text-emerald-green' },
-      { label: 'Import / Bulk Stock', href: '/inventory/import', icon: 'Upload', color: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300' },
-      { label: 'Add Customer', href: '/customers?new=1', icon: 'UserPlus', color: 'bg-purple-500/15 text-purple' },
-      { label: 'New Purchase', href: '/purchases/new', icon: 'ShoppingBag', color: 'bg-amber-500/15 text-amber-500' },
-      { label: 'Add Expense', href: '/expenses?new=1', icon: 'TrendingDown', color: 'bg-red-500/15 text-danger' },
-      { label: 'Daily Cash Closing', href: '/cash-closing', icon: 'Calculator', color: 'bg-slate-500/15 text-slate-500 dark:text-slate-300' },
+      { label: 'New POS Bill', href: '/pos', icon: 'ShoppingCart' },
+      { label: 'New Print Order', href: '/orders?new=1', icon: 'Printer' },
+      { label: 'Flex Calculator', href: '/flex-calculator', icon: 'Ruler' },
+      { label: 'Add Product', href: '/products/new', icon: 'PackagePlus' },
+      { label: 'Import / Bulk Stock', href: '/inventory/import', icon: 'Upload' },
+      { label: 'Add Customer', href: '/customers?new=1', icon: 'UserPlus' },
+      { label: 'New Purchase', href: '/purchases/new', icon: 'ShoppingBag' },
+      { label: 'Add Expense', href: '/expenses?new=1', icon: 'TrendingDown' },
+      { label: 'Daily Cash Closing', href: '/cash-closing', icon: 'Calculator' },
     ],
     []
   );
@@ -367,12 +324,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [allNavItems, pathname]);
 
   const renderSidebarLink = (item: (typeof allNavItems)[number], compactMode: boolean, closeDrawer?: () => void) => {
-    // Only the single longest matching route highlights (prevents Purchases + Purchase Orders both active!)
     const active = item.href === activeNavHref;
-    const styleSet =
-      item.href === '/orders'
-        ? GROUP_ICON_STYLES.parties
-        : GROUP_ICON_STYLES[item.groupId] || GROUP_ICON_STYLES.core;
     return (
       <Link
         key={item.href}
@@ -380,37 +332,23 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         title={t(item.labelKey, language)}
         onClick={closeDrawer}
         className={cn(
-          'group flex items-center gap-2.5 px-2 py-1.5 rounded-[12px] text-[13px] font-medium transition-all duration-150 border border-transparent',
+          'group flex items-center gap-2.5 px-2.5 py-[7px] rounded-[6px] text-[13px] font-medium transition-colors duration-100',
           active
-            ? 'sidebar-active-item text-ink font-semibold shadow-sm'
-            : 'text-ink-muted hover:bg-surface-high/70 hover:text-ink',
+            ? 'sidebar-active-item text-ink font-semibold'
+            : 'text-ink-muted hover:bg-surface-high/65 hover:text-ink',
           compactMode && 'justify-center px-0'
         )}
       >
-        <span
+        <NavIcon
+          name={item.icon}
           className={cn(
-            'h-7 w-7 rounded-[9px] flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105',
-            active ? styleSet.active : isDarkSidebar ? styleSet.darkIdle : styleSet.idle
+            'h-[16px] w-[16px] shrink-0 transition-colors',
+            active ? 'accent-text' : 'text-ink-subtle group-hover:text-ink'
           )}
-        >
-          <NavIcon name={item.icon} className="h-[15px] w-[15px]" />
-        </span>
+        />
         {!compactMode && <span className="truncate flex-1">{t(item.labelKey, language)}</span>}
         {!compactMode && 'badge' in item && item.badge && (
-          <span
-            className={cn(
-              'text-[9px] font-bold px-1.5 py-0.5 rounded-full',
-              item.badge === 'AI'
-                ? isDarkSidebar
-                  ? 'bg-purple-500/25 text-purple-200'
-                  : 'bg-purple-500/15 text-purple-600 dark:text-purple-300'
-                : item.badge === 'FAST'
-                ? 'bg-gradient-to-r from-electric-blue to-cyan text-white'
-                : isDarkSidebar
-                ? 'bg-cyan-500/25 text-cyan-200'
-                : 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300'
-            )}
-          >
+          <span className="text-[9.5px] font-mono font-medium px-1.5 py-[1px] rounded-[4px] bg-surface-low border border-surface-border text-ink-subtle">
             {item.badge}
           </span>
         )}
@@ -437,19 +375,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Desktop Sidebar */}
       <aside
         className={cn(
-          'hidden lg:flex flex-col shrink-0 bg-surface-card border-r border-surface-border sticky top-0 h-screen transition-all duration-200 z-30 no-print',
+          'hidden lg:flex flex-col shrink-0 bg-surface-card border-r border-surface-border sticky top-0 h-screen transition-all duration-150 z-30 no-print',
           isDarkSidebar && 'sidebar-studio-dark',
-          collapsed ? 'w-[74px]' : 'w-[258px]'
+          collapsed ? 'w-[64px]' : 'w-[244px]'
         )}
       >
         <div className="cmyk-bar w-full shrink-0" />
-        <div className="h-[61px] px-4 flex items-center justify-between border-b border-surface-border shrink-0">
+        <div className="h-[54px] px-3.5 flex items-center justify-between border-b border-surface-border shrink-0">
           <Link href="/dashboard" className="overflow-hidden">
             <PrintHubLogo compact={collapsed} darkText={isDarkSidebar} />
           </Link>
           <button
             onClick={() => setCollapsed((c) => !c)}
-            className="h-7 w-7 rounded-lg hover:bg-surface-high flex items-center justify-center text-ink-subtle"
+            className="h-7 w-7 rounded-[6px] hover:bg-surface-high flex items-center justify-center text-ink-subtle"
             title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
@@ -458,17 +396,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-3">
           {!collapsed && (
-            <div className="px-1 flex items-center justify-between gap-1">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-ink-subtle">
-                {simpleSidebar ? 'Daily Essentials' : 'All Modules'}
+            <div className="px-1.5 flex items-center justify-between gap-1">
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-ink-subtle">
+                {simpleSidebar ? 'Workspace' : 'All Modules'}
               </span>
               <button
                 type="button"
                 onClick={toggleSimpleSidebar}
-                className="text-[10px] font-bold px-2 py-0.5 rounded-full border border-surface-border bg-surface-low hover:bg-surface-high accent-text transition-colors"
+                className="text-[10.5px] font-medium px-1.5 py-0.5 rounded-[5px] border border-surface-border bg-surface-low hover:bg-surface-high text-ink-muted hover:text-ink transition-colors"
                 title="Switch between Simple daily menu and full module list"
               >
-                {simpleSidebar ? 'Show All' : 'Simple'}
+                {simpleSidebar ? 'Show all' : 'Simple'}
               </button>
             </div>
           )}
@@ -481,15 +419,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   type="button"
                   onClick={() => setMoreNavOpen((o) => !o)}
                   className={cn(
-                    'w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[12px] text-[12px] font-semibold text-ink-subtle hover:text-ink hover:bg-surface-high/70 transition-colors',
+                    'w-full flex items-center justify-between gap-2 px-2.5 py-[7px] rounded-[6px] text-[12px] font-medium text-ink-subtle hover:text-ink hover:bg-surface-high/65 transition-colors',
                     collapsed && 'justify-center px-0'
                   )}
                   title="More / Admin Modules"
                 >
-                  <span className="flex items-center gap-2">
-                    <span className="h-7 w-7 rounded-[9px] bg-surface-high flex items-center justify-center shrink-0">
-                      <Icons.LayoutGrid className="h-[15px] w-[15px]" />
-                    </span>
+                  <span className="flex items-center gap-2.5">
+                    <Icons.LayoutGrid className="h-[15px] w-[15px] shrink-0" />
                     {!collapsed && <span>More &amp; Admin ({simpleMoreItems.length})</span>}
                   </span>
                   {!collapsed && (
@@ -519,16 +455,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           )}
         </nav>
 
-        <div className="p-3 border-t border-surface-border shrink-0">
-          <div className="cmyk-bar rounded-full mb-2.5" />
+        <div className="px-3.5 py-3 border-t border-surface-border shrink-0">
           {!collapsed ? (
-            <div className="text-[11px] text-ink-subtle leading-tight space-y-0.5">
+            <div className="text-[11px] text-ink-subtle leading-snug space-y-0.5">
               <div className="font-semibold text-ink truncate">{business?.name || 'PRINT HUB'} · Barhi</div>
-              <div className="font-mono text-[10px] opacity-85">{istClock} IST</div>
-              <div className="opacity-75">Powered by OrinaTech</div>
+              <div className="font-mono text-[10px] opacity-80">{istClock} IST</div>
+              <div className="text-[10px] opacity-70">OrinaTech ERP</div>
             </div>
           ) : (
-            <div className="text-[9px] text-center font-bold text-ink-subtle">PH</div>
+            <div className="text-[9.5px] text-center font-mono font-semibold text-ink-subtle">PH</div>
           )}
         </div>
       </aside>
@@ -548,32 +483,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <div className="flex-1 overflow-y-auto p-3 space-y-4">
               {NAV_GROUPS.map((group) => (
                 <div key={group.id}>
-                  <div className="px-2.5 mb-1 text-[10px] font-bold uppercase tracking-wider text-ink-subtle">
+                  <div className="px-2.5 mb-1 text-[10px] font-semibold uppercase tracking-wider text-ink-subtle">
                     {t(group.labelKey, language)}
                   </div>
-                  {group.items.map((item) => {
-                    const styleSet =
-                      item.href === '/orders'
-                        ? GROUP_ICON_STYLES.parties
-                        : GROUP_ICON_STYLES[group.id] || GROUP_ICON_STYLES.core;
-                    const active = pathname === item.href;
-                    return (
-                      <Link
-                        key={item.href}
-                        href={item.href}
-                        onClick={() => setMobileMenuOpen(false)}
-                        className={cn(
-                          'flex items-center gap-3 px-2.5 py-2 rounded-xl text-sm font-medium border border-transparent',
-                          active ? 'sidebar-active-item text-ink font-semibold' : 'text-ink-muted'
-                        )}
-                      >
-                        <span className={cn('h-7 w-7 rounded-[9px] flex items-center justify-center shrink-0', active ? styleSet.active : isDarkSidebar ? styleSet.darkIdle : styleSet.idle)}>
-                          <NavIcon name={item.icon} className="h-4 w-4" />
-                        </span>
-                        <span>{t(item.labelKey, language)}</span>
-                      </Link>
-                    );
-                  })}
+                  <div className="space-y-0.5">
+                    {group.items.map((item) => renderSidebarLink({ ...item, groupId: group.id }, false, () => setMobileMenuOpen(false)))}
+                  </div>
                 </div>
               ))}
             </div>
@@ -583,39 +498,43 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Column */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Sticky Header — Optimized to prevent clipping & wrapping on 1024px–1440px & mobile */}
-        <header className="sticky top-0 z-20 h-16 bg-surface-card/90 backdrop-blur-md border-b border-surface-border px-3 sm:px-5 flex items-center gap-2 sm:gap-2.5 no-print">
-          <div className="cmyk-bar-subtle absolute bottom-0 left-0 right-0 pointer-events-none" />
+        {/* Top Sticky Header */}
+        <header className="sticky top-0 z-20 h-[56px] bg-surface-card border-b border-surface-border px-3 sm:px-5 flex items-center gap-2 sm:gap-2.5 no-print">
           <button
             onClick={() => setMobileMenuOpen(true)}
-            className="lg:hidden h-9 w-9 shrink-0 rounded-xl border border-surface-border flex items-center justify-center text-ink"
+            className="lg:hidden h-8 w-8 shrink-0 rounded-[6px] border border-surface-border flex items-center justify-center text-ink"
             aria-label="Open navigation menu"
           >
             <Menu className="h-4 w-4" />
           </button>
 
-          {/* Global Search Trigger — Spacious now that Branch Selector is removed */}
+          {/* Global Search Trigger */}
           <button
             onClick={() => setSearchOpen(true)}
-            className="flex items-center gap-2 h-9 px-3 rounded-xl bg-surface-low border border-surface-border text-xs text-ink-subtle hover:border-[var(--accent-border)] transition-colors flex-1 min-w-[140px] max-w-md lg:min-w-[240px]"
+            className="flex items-center justify-between gap-2 h-8 px-2.5 rounded-[6px] bg-surface-low border border-surface-border text-xs text-ink-subtle hover:border-ink-subtle/50 transition-colors flex-1 min-w-[130px] max-w-md lg:min-w-[240px]"
           >
-            <Search className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">Search invoices, customers, products... (Ctrl+K)</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <Search className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Search invoices, customers, products...</span>
+            </span>
+            <kbd className="hidden sm:inline-block font-mono text-[10px] px-1.5 py-[1px] rounded-[4px] bg-surface-card border border-surface-border text-ink-subtle shrink-0">
+              Ctrl K
+            </kbd>
           </button>
 
           <div className="flex items-center gap-1.5 sm:gap-2 ml-auto shrink-0">
-            {/* Clean Live Online / Offline Status Pill */}
+            {/* Live Connection Status */}
             <div
               className={cn(
-                'hidden md:inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full text-[11px] font-semibold border whitespace-nowrap shrink-0',
+                'hidden md:inline-flex items-center gap-1.5 h-7 px-2 rounded-[5px] text-[11px] font-medium border whitespace-nowrap shrink-0',
                 isOnline
-                  ? 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-amber-500/15 border-amber-500/35 text-amber-800 dark:text-amber-200'
+                  ? 'bg-surface-low border-surface-border text-ink-muted'
+                  : 'bg-amber-50 border-amber-300 text-amber-900 dark:bg-amber-500/15 dark:border-amber-500/35 dark:text-amber-200'
               )}
               title={isOnline ? 'Connected — Live Cloud Sync' : 'No Internet Connection'}
             >
-              <span className={cn('h-1.5 w-1.5 rounded-full', isOnline ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse')} />
-              {isOnline ? 'Online' : 'No Net'}
+              <span className={cn('h-1.5 w-1.5 rounded-full', isOnline ? 'bg-emerald-600' : 'bg-amber-500')} />
+              {isOnline ? 'Online' : 'Offline'}
             </div>
 
             <div className="hidden 2xl:block text-[11px] font-mono text-ink-subtle px-1.5 whitespace-nowrap shrink-0">
@@ -700,13 +619,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </button>
 
               {themeMenuOpen && (
-                <div className="fixed left-3 right-3 top-16 max-h-[80vh] overflow-y-auto sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-[276px] sm:max-w-[calc(100vw-24px)] rounded-2xl border border-surface-border bg-surface-card shadow-glass overflow-x-hidden z-50 animate-fade-up">
-                  <div className="cmyk-bar w-full" />
+                <div className="fixed left-3 right-3 top-14 max-h-[80vh] overflow-y-auto sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-[272px] sm:max-w-[calc(100vw-24px)] rounded-[10px] border border-surface-border bg-surface-card shadow-glass overflow-x-hidden z-50 animate-fade-up">
                   <div className="p-3.5 space-y-3.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between pb-2 border-b border-surface-border">
                       <div>
-                        <div className="font-display font-bold text-xs text-ink">UI Studio Customizer</div>
-                        <div className="text-[10.5px] text-ink-subtle">Live save — applies instantly</div>
+                        <div className="font-display font-semibold text-xs text-ink">Appearance</div>
+                        <div className="text-[10.5px] text-ink-subtle">Saved automatically</div>
                       </div>
                       <button
                         type="button"
@@ -886,30 +804,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
             </Link>
 
-            {/* AI Shortcut */}
+            {/* Assistant Shortcut */}
             <Link
               href="/ai"
-              className="hidden sm:inline-flex h-9 w-9 shrink-0 rounded-xl bg-gradient-to-br from-purple to-electric-blue text-white items-center justify-center shadow-sm hover:opacity-90"
-              title="PRINT HUB AI"
+              className="hidden sm:inline-flex h-8 w-8 shrink-0 rounded-[6px] border border-surface-border bg-surface-low text-ink-muted hover:text-ink hover:bg-surface-high items-center justify-center transition-colors"
+              title="Business Assistant"
             >
-              <Sparkles className="h-4 w-4" />
+              <MessageSquareText className="h-4 w-4" />
             </Link>
 
             {/* Profile */}
             <Link
               href="/profile"
-              className="h-9 px-2 shrink-0 rounded-xl border border-surface-border bg-surface-low flex items-center gap-1.5 hover:bg-surface-high"
+              className="h-8 px-1.5 shrink-0 rounded-[6px] border border-surface-border bg-surface-low flex items-center gap-1.5 hover:bg-surface-high transition-colors"
               title={user.name}
             >
-              <div className="h-6 w-6 rounded-full bg-gradient-to-br from-electric-blue to-cyan text-white text-[11px] font-bold flex items-center justify-center shrink-0">
-                {user.name?.[0]?.toUpperCase() || <User className="h-3.5 w-3.5" />}
+              <div className="h-5 w-5 rounded-[4px] bg-ink text-surface-card text-[10.5px] font-semibold flex items-center justify-center shrink-0">
+                {user.name?.[0]?.toUpperCase() || <User className="h-3 w-3" />}
               </div>
-              <span className="hidden 2xl:block text-xs font-semibold text-ink max-w-[90px] truncate">{user.name}</span>
+              <span className="hidden 2xl:block text-xs font-medium text-ink max-w-[90px] truncate">{user.name}</span>
             </Link>
             <button
               onClick={handleLogout}
               title="Log out"
-              className="hidden sm:flex h-9 w-9 shrink-0 rounded-xl border border-surface-border bg-surface-low items-center justify-center text-ink-muted hover:text-danger"
+              className="hidden sm:flex h-8 w-8 shrink-0 rounded-[6px] border border-surface-border bg-surface-low items-center justify-center text-ink-muted hover:text-danger transition-colors"
             >
               <LogOut className="h-4 w-4" />
             </button>
@@ -930,41 +848,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </main>
       </div>
 
-      {/* Android-Style Mobile Bottom Navigation (Home / Billing / Quick Add / Manage / More) */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-surface-card/95 backdrop-blur-lg border-t border-surface-border flex items-center justify-around px-2 no-print">
+      {/* Mobile Bottom Navigation */}
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-surface-card border-t border-surface-border flex items-center justify-around px-2 no-print">
         <Link
           href="/dashboard"
-          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 rounded-xl', pathname === '/dashboard' ? 'accent-text' : 'text-ink-subtle')}
+          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-medium px-3 py-1 rounded-[6px]', pathname === '/dashboard' ? 'accent-text font-semibold' : 'text-ink-subtle')}
         >
-          <Icons.Home className="h-5 w-5" />
+          <Icons.Home className="h-[18px] w-[18px]" />
           Home
         </Link>
         <Link
           href="/pos"
-          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 rounded-xl', pathname.startsWith('/pos') ? 'accent-text' : 'text-ink-subtle')}
+          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-medium px-3 py-1 rounded-[6px]', pathname.startsWith('/pos') ? 'accent-text font-semibold' : 'text-ink-subtle')}
         >
-          <Icons.ScanBarcode className="h-5 w-5" />
+          <Icons.ScanBarcode className="h-[18px] w-[18px]" />
           Billing
         </Link>
         <button
           onClick={() => setQuickAddOpen(true)}
-          className="-mt-6 h-14 w-14 rounded-2xl bg-gradient-to-br from-electric-blue via-cyan to-magenta text-white shadow-glow flex items-center justify-center active:scale-95 transition-transform"
+          className="h-10 w-10 rounded-[8px] bg-ink text-surface-card flex items-center justify-center active:opacity-85 transition-opacity"
           aria-label="Quick Add"
         >
-          <Plus className="h-6 w-6" />
+          <Plus className="h-5 w-5" />
         </button>
         <Link
           href="/orders"
-          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 rounded-xl', pathname.startsWith('/orders') || pathname.startsWith('/jobs') ? 'accent-text' : 'text-ink-subtle')}
+          className={cn('flex flex-col items-center gap-0.5 text-[10px] font-medium px-3 py-1 rounded-[6px]', pathname.startsWith('/orders') || pathname.startsWith('/jobs') ? 'accent-text font-semibold' : 'text-ink-subtle')}
         >
-          <Icons.ClipboardList className="h-5 w-5" />
-          Manage
+          <Icons.ClipboardList className="h-[18px] w-[18px]" />
+          Orders
         </Link>
         <button
           onClick={() => setMobileMenuOpen(true)}
-          className="flex flex-col items-center gap-0.5 text-[10px] font-semibold px-3 py-1 rounded-xl text-ink-subtle"
+          className="flex flex-col items-center gap-0.5 text-[10px] font-medium px-3 py-1 rounded-[6px] text-ink-subtle"
         >
-          <Icons.LayoutGrid className="h-5 w-5" />
+          <Icons.LayoutGrid className="h-[18px] w-[18px]" />
           More
         </button>
       </nav>
@@ -1003,18 +921,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* Quick Actions Modal */}
       <Modal open={quickAddOpen} onClose={() => setQuickAddOpen(false)} title="Quick Actions" subtitle="Jump straight into daily counter workflows">
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {quickItems.map((qi) => (
             <Link
               key={qi.href}
               href={qi.href}
               onClick={() => setQuickAddOpen(false)}
-              className="flex flex-col items-center text-center gap-2 p-3.5 rounded-2xl border border-surface-border bg-surface-low hover:border-electric-blue/50 hover:shadow-card transition-all"
+              className="flex items-center gap-2.5 p-3 rounded-[7px] border border-surface-border bg-surface-low hover:bg-surface-high hover:border-ink-subtle/40 transition-colors"
             >
-              <div className={cn('h-10 w-10 rounded-xl flex items-center justify-center', qi.color)}>
-                <NavIcon name={qi.icon} className="h-5 w-5" />
-              </div>
-              <span className="text-xs font-semibold text-ink">{qi.label}</span>
+              <NavIcon name={qi.icon} className="h-4 w-4 text-ink-muted shrink-0" />
+              <span className="text-xs font-medium text-ink truncate">{qi.label}</span>
             </Link>
           ))}
         </div>

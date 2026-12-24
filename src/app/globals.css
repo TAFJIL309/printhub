@@ -4,114 +4,124 @@
 
 :root {
   color-scheme: light;
-  /* Warm Print-Studio Ivory Light Palette */
-  --surface: #F7F4EE;
-  --surface-card: #FFFEFC;
-  --surface-low: #FBF9F4;
-  --surface-high: #EFEADF;
-  --surface-border: rgba(203, 193, 174, 0.72);
-  --ink: #111827;
-  --ink-muted: #475569;
-  --ink-subtle: #64748B;
+  /* Warm Matte Stock Paper Light Palette */
+  --surface: #F4F3EF;
+  --surface-card: #FFFFFF;
+  --surface-low: #F9F8F5;
+  --surface-high: #ECEAE4;
+  --surface-border: #DDDAD2;
+  --ink: #18181B;
+  --ink-muted: #52525B;
+  --ink-subtle: #71717A;
 
-  /* Default Accent Skin: Royal CMYK */
-  --accent: #2563EB;
-  --accent-hover: #1D4ED8;
-  --accent-soft: rgba(37, 99, 235, 0.11);
-  --accent-border: rgba(37, 99, 235, 0.28);
-  --accent-glow: rgba(37, 99, 235, 0.26);
-  --accent-ring: rgba(37, 99, 235, 0.30);
+  /* Default Accent: Press Cobalt */
+  --accent: #1D4ED8;
+  --accent-hover: #1E40AF;
+  --accent-soft: rgba(29, 78, 216, 0.08);
+  --accent-border: rgba(29, 78, 216, 0.24);
+  --accent-glow: rgba(29, 78, 216, 0.14);
+  --accent-ring: rgba(29, 78, 216, 0.22);
 
-  /* Card & Density Tokens */
-  --card-shadow: 0 6px 24px -6px rgba(17, 24, 39, 0.06), 0 1px 3px rgba(17, 24, 39, 0.04);
-  --card-shadow-hover: 0 14px 34px -8px rgba(17, 24, 39, 0.10), 0 2px 6px rgba(17, 24, 39, 0.05);
+  /* Flat Tactile Ledger Elevation */
+  --card-shadow: 0 1px 2px rgba(24, 24, 27, 0.04);
+  --card-shadow-hover: 0 2px 6px rgba(24, 24, 27, 0.07);
 }
 
 .dark {
   color-scheme: dark;
-  /* Deep Midnight Print-Studio Dark Palette */
-  --surface: #091022;
-  --surface-card: #111A30;
-  --surface-low: #0D1528;
-  --surface-high: #1A2540;
-  --surface-border: rgba(71, 85, 105, 0.58);
-  --ink: #F8FAFC;
-  --ink-muted: #CBD5E1;
-  --ink-subtle: #94A3B8;
+  /* Graphite Press Dark Palette */
+  --surface: #101215;
+  --surface-card: #171A1F;
+  --surface-low: #13161B;
+  --surface-high: #22262D;
+  --surface-border: #2C313A;
+  --ink: #F4F4F5;
+  --ink-muted: #A1A1AA;
+  --ink-subtle: #82828D;
 
-  --card-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
-  --card-shadow-hover: 0 18px 40px -10px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.06) inset;
+  --accent: #3B82F6;
+  --accent-hover: #2563EB;
+  --accent-soft: rgba(59, 130, 246, 0.12);
+  --accent-border: rgba(59, 130, 246, 0.28);
+  --accent-glow: rgba(59, 130, 246, 0.16);
+  --accent-ring: rgba(59, 130, 246, 0.28);
+
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --card-shadow-hover: 0 3px 10px rgba(0, 0, 0, 0.36);
 }
 
-/* Switchable Live Accent Skins */
+/* Switchable Accent Skins (restrained print-ink tones) */
 :root[data-accent='cmyk'] {
-  --accent: #2563EB;
-  --accent-hover: #1D4ED8;
-  --accent-soft: rgba(37, 99, 235, 0.12);
-  --accent-border: rgba(37, 99, 235, 0.30);
-  --accent-glow: rgba(37, 99, 235, 0.28);
-  --accent-ring: rgba(37, 99, 235, 0.32);
+  --accent: #1D4ED8;
+  --accent-hover: #1E40AF;
+  --accent-soft: rgba(29, 78, 216, 0.08);
+  --accent-border: rgba(29, 78, 216, 0.24);
+  --accent-glow: rgba(29, 78, 216, 0.14);
+  --accent-ring: rgba(29, 78, 216, 0.22);
+}
+.dark[data-accent='cmyk'] {
+  --accent: #3B82F6;
+  --accent-hover: #2563EB;
+  --accent-soft: rgba(59, 130, 246, 0.12);
+  --accent-border: rgba(59, 130, 246, 0.28);
 }
 
 :root[data-accent='ivory'] {
-  --accent: #0E7490;
-  --accent-hover: #0B5D73;
-  --accent-soft: rgba(14, 116, 144, 0.12);
-  --accent-border: rgba(14, 116, 144, 0.32);
-  --accent-glow: rgba(14, 116, 144, 0.28);
-  --accent-ring: rgba(14, 116, 144, 0.32);
+  --accent: #0F766E;
+  --accent-hover: #115E59;
+  --accent-soft: rgba(15, 118, 110, 0.09);
+  --accent-border: rgba(15, 118, 110, 0.26);
+  --accent-glow: rgba(15, 118, 110, 0.14);
+  --accent-ring: rgba(15, 118, 110, 0.22);
 }
 
 :root[data-accent='emerald'] {
-  --accent: #059669;
-  --accent-hover: #047857;
-  --accent-soft: rgba(5, 150, 105, 0.12);
-  --accent-border: rgba(5, 150, 105, 0.32);
-  --accent-glow: rgba(5, 150, 105, 0.26);
-  --accent-ring: rgba(5, 150, 105, 0.32);
+  --accent: #047857;
+  --accent-hover: #065F46;
+  --accent-soft: rgba(4, 120, 87, 0.09);
+  --accent-border: rgba(4, 120, 87, 0.26);
+  --accent-glow: rgba(4, 120, 87, 0.14);
+  --accent-ring: rgba(4, 120, 87, 0.22);
 }
 
 :root[data-accent='violet'] {
-  --accent: #7C3AED;
-  --accent-hover: #6D28D9;
-  --accent-soft: rgba(124, 58, 237, 0.12);
-  --accent-border: rgba(124, 58, 237, 0.32);
-  --accent-glow: rgba(124, 58, 237, 0.28);
-  --accent-ring: rgba(124, 58, 237, 0.32);
+  --accent: #4F46E5;
+  --accent-hover: #4338CA;
+  --accent-soft: rgba(79, 70, 229, 0.09);
+  --accent-border: rgba(79, 70, 229, 0.26);
+  --accent-glow: rgba(79, 70, 229, 0.14);
+  --accent-ring: rgba(79, 70, 229, 0.22);
 }
 
 :root[data-accent='rose'] {
-  --accent: #DB2777;
-  --accent-hover: #BE185D;
-  --accent-soft: rgba(219, 39, 119, 0.12);
-  --accent-border: rgba(219, 39, 119, 0.30);
-  --accent-glow: rgba(219, 39, 119, 0.26);
-  --accent-ring: rgba(219, 39, 119, 0.32);
+  --accent: #BE185D;
+  --accent-hover: #9D174D;
+  --accent-soft: rgba(190, 24, 93, 0.09);
+  --accent-border: rgba(190, 24, 93, 0.26);
+  --accent-glow: rgba(190, 24, 93, 0.14);
+  --accent-ring: rgba(190, 24, 93, 0.22);
 }
 
 /* Crisp Flat Card Mode */
-:root[data-cards='flat'] {
-  --card-shadow: none;
-  --card-shadow-hover: 0 2px 10px -2px rgba(17, 24, 39, 0.06);
-}
+:root[data-cards='flat'],
 .dark[data-cards='flat'] {
   --card-shadow: none;
-  --card-shadow-hover: 0 2px 12px -2px rgba(0, 0, 0, 0.32);
+  --card-shadow-hover: none;
 }
 
-/* Executive Midnight Sidebar Scope (works beautifully in both Light & Dark modes) */
+/* Graphite Dark Sidebar Option */
 .sidebar-studio-dark {
-  --surface-card: #0C1428;
-  --surface-low: #101A34;
-  --surface-high: #192647;
-  --surface-border: rgba(71, 85, 105, 0.48);
-  --ink: #F8FAFC;
-  --ink-muted: #CBD5E1;
-  --ink-subtle: #94A3B8;
-  color: #F8FAFC;
+  --surface-card: #13161B;
+  --surface-low: #181B21;
+  --surface-high: #232730;
+  --surface-border: #2C313A;
+  --ink: #F4F4F5;
+  --ink-muted: #A1A1AA;
+  --ink-subtle: #82828D;
+  color: #F4F4F5;
 }
 
-/* Fix native <select> dropdown options readability in Dark & Light modes (Chrome/Edge/Windows) */
+/* Fix native <select> dropdown options readability in Dark & Light modes */
 select {
   color-scheme: light;
 }
@@ -120,13 +130,13 @@ select {
 }
 select option,
 select optgroup {
-  background-color: #FFFEFC;
-  color: #111827;
+  background-color: #FFFFFF;
+  color: #18181B;
 }
 .dark select option,
 .dark select optgroup {
-  background-color: #111A30;
-  color: #F8FAFC;
+  background-color: #171A1F;
+  color: #F4F4F5;
 }
 
 * {
@@ -138,23 +148,15 @@ body {
   overflow-x: clip;
   max-width: 100%;
   background-color: var(--surface);
-  background-image:
-    radial-gradient(at 0% 0%, var(--accent-soft) 0px, transparent 44%),
-    radial-gradient(at 100% 0%, rgba(6, 182, 212, 0.055) 0px, transparent 42%),
-    radial-gradient(at 92% 96%, rgba(236, 72, 153, 0.035) 0px, transparent 40%);
-  background-attachment: fixed;
   color: var(--ink);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-.dark html,
-.dark body {
-  background-image:
-    radial-gradient(at 0% 0%, var(--accent-soft) 0px, transparent 46%),
-    radial-gradient(at 100% 0%, rgba(236, 72, 153, 0.09) 0px, transparent 42%),
-    radial-gradient(at 50% 100%, rgba(6, 182, 212, 0.08) 0px, transparent 45%);
+/* Uniform architectural line weight for all icons */
+svg.lucide {
+  stroke-width: 1.7;
 }
 
 ::selection {
@@ -163,15 +165,15 @@ body {
 }
 
 .dark .recharts-default-tooltip {
-  background-color: #0D1528 !important;
-  border: 1px solid rgba(71, 85, 105, 0.72) !important;
-  border-radius: 12px !important;
-  box-shadow: 0 12px 32px -4px rgba(0, 0, 0, 0.55) !important;
-  color: #F8FAFC !important;
+  background-color: #171A1F !important;
+  border: 1px solid #2C313A !important;
+  border-radius: 7px !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35) !important;
+  color: #F4F4F5 !important;
 }
 
 .dark .recharts-tooltip-label {
-  color: #CBD5E1 !important;
+  color: #A1A1AA !important;
   font-weight: 600 !important;
 }
 
@@ -179,7 +181,7 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Studio Card & Accent Utilities */
+/* Clean Studio Card & Accent Utilities */
 .studio-card {
   box-shadow: var(--card-shadow);
 }
@@ -190,17 +192,16 @@ body {
 .accent-btn {
   background-color: var(--accent);
   color: #FFFFFF;
-  box-shadow: 0 6px 18px -6px var(--accent-glow);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.08);
 }
 .accent-btn:hover {
   background-color: var(--accent-hover);
-  box-shadow: 0 10px 22px -6px var(--accent-glow);
 }
 
 .accent-focus:focus,
 .accent-focus:focus-visible {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-ring);
+  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .accent-text {
@@ -214,18 +215,18 @@ body {
 
 .sidebar-active-item {
   position: relative;
-  background-color: var(--accent-soft);
-  border: 1px solid var(--accent-border);
+  background-color: var(--surface-high);
+  color: var(--ink);
 }
 .sidebar-active-item::before {
   content: '';
   position: absolute;
-  left: -1px;
-  top: 20%;
-  bottom: 20%;
+  left: -10px;
+  top: 6px;
+  bottom: 6px;
   width: 3px;
-  border-radius: 9999px;
-  background: linear-gradient(180deg, #06B6D4 0%, var(--accent) 55%, #EC4899 100%);
+  border-radius: 0 2px 2px 0;
+  background-color: var(--accent);
 }
 
 /* Compact Density Mode for high-speed counter monitors */
@@ -237,37 +238,25 @@ body {
     padding: 1rem 1.25rem 1.75rem 1.25rem;
   }
 }
-:root[data-density='compact'] .studio-card {
-  border-radius: 14px;
-}
 
 .glass-card {
-  background: rgba(255, 254, 252, 0.88);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: var(--surface-card);
   border: 1px solid var(--surface-border);
-  border-radius: 18px;
+  border-radius: 10px;
   box-shadow: var(--card-shadow);
 }
 
-.dark .glass-card {
-  background: rgba(17, 26, 48, 0.84);
-  box-shadow: var(--card-shadow);
-}
-
+/* Subtle offset-press CMYK registration line (used sparingly as brand mark) */
 .cmyk-bar {
-  height: 3px;
-  background: linear-gradient(90deg, #06B6D4 0% 25%, #EC4899 25% 50%, #EAB308 50% 75%, #0F172A 75% 100%);
+  height: 2px;
+  background: linear-gradient(90deg, #0284C7 0% 25%, #BE185D 25% 50%, #CA8A04 50% 75%, #18181B 75% 100%);
 }
-
 .dark .cmyk-bar,
 .sidebar-studio-dark .cmyk-bar {
-  background: linear-gradient(90deg, #22D3EE 0% 25%, #F472B6 25% 50%, #FACC15 50% 75%, #60A5FA 75% 100%);
+  background: linear-gradient(90deg, #38BDF8 0% 25%, #F472B6 25% 50%, #FACC15 50% 75%, #52525B 75% 100%);
 }
-
 .cmyk-bar-subtle {
-  height: 2px;
-  background: linear-gradient(90deg, rgba(6, 182, 212, 0.55) 0% 25%, rgba(236, 72, 153, 0.50) 25% 50%, rgba(234, 179, 8, 0.45) 50% 75%, var(--accent-border) 75% 100%);
+  display: none;
 }
 
 .skeleton {
@@ -276,7 +265,7 @@ body {
   animation: shimmer 1.8s infinite linear;
 }
 
-/* Custom subtle scrollbars */
+/* Subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -285,11 +274,11 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.30);
-  border-radius: 9999px;
+  background: rgba(113, 113, 122, 0.28);
+  border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--accent);
+  background: rgba(113, 113, 122, 0.5);
 }
 
 /* Print Styles for A4, A5, 58mm & 80mm Thermal Receipts */

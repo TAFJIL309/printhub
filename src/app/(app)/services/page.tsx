@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Pencil, Plus, Printer, Search, Sparkles, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Printer, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { DEFAULT_PRINTING_SERVICES, PRICING_UNITS } from '@/lib/constants';
 import { formatINR } from '@/lib/format';
 import { useApp } from '@/components/providers/AppProvider';
@@ -145,7 +145,7 @@ export default function ServicesPage() {
           <div className="flex items-center gap-2 flex-wrap">
             {services.length < DEFAULT_PRINTING_SERVICES.length && (
               <Button size="sm" variant="outline" onClick={handleSeedDefaults} disabled={seeding}>
-                <Sparkles className="h-4 w-4" /> {seeding ? 'Loading...' : `Load ${DEFAULT_PRINTING_SERVICES.length} Default Rates`}
+                <RefreshCw className="h-3.5 w-3.5" /> {seeding ? 'Loading...' : `Load ${DEFAULT_PRINTING_SERVICES.length} Default Rates`}
               </Button>
             )}
             <Button size="sm" onClick={openAdd}>

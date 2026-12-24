@@ -603,18 +603,18 @@ export default function PhotoPdfImportPage() {
         }
       />
 
-      {/* Unified Import Options Switcher */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <Link href="/inventory/bulk" className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-surface-border bg-surface-card hover:border-electric-blue/50 transition-all">
+      {/* Import Mode Switcher */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <Link href="/inventory/bulk" className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[8px] border border-surface-border bg-surface-card hover:border-ink-subtle/50 transition-colors">
           <div>
-            <div className="text-xs font-bold text-ink">1. Bulk Stock Update</div>
-            <div className="text-[11px] text-ink-subtle">Edit stock, prices & photos in bulk</div>
+            <div className="text-xs font-semibold text-ink">1. Bulk Stock Update</div>
+            <div className="text-[11px] text-ink-subtle">Edit stock, prices &amp; photos in bulk</div>
           </div>
           <Badge tone="slate">Switch</Badge>
         </Link>
-        <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-electric-blue bg-blue-500/10 dark:bg-blue-500/15">
+        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[8px] border border-ink/25 bg-surface-card">
           <div>
-            <div className="text-xs font-bold text-electric-blue dark:text-blue-300">2. Smart Bill Upload (PDF / Photo)</div>
+            <div className="text-xs font-semibold text-ink">2. Smart Bill Upload (PDF / Photo)</div>
             <div className="text-[11px] text-ink-subtle">Supplier + Date + Purchase + Stock (No Cloud File)</div>
           </div>
           <Badge tone="blue">Active</Badge>
@@ -622,20 +622,20 @@ export default function PhotoPdfImportPage() {
       </div>
 
       {/* Source Tabs */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 rounded-[8px] bg-surface-low border border-surface-border">
         {[
-          { key: 'pdf', label: 'PDF Invoice / List', icon: <FileText className="h-4 w-4" /> },
-          { key: 'photo', label: 'Photo / Camera (OCR)', icon: <Camera className="h-4 w-4" /> },
-          { key: 'csv', label: 'CSV / Excel Sheet', icon: <FileSpreadsheet className="h-4 w-4" /> },
-          { key: 'text', label: 'Paste List Text', icon: <ScanLine className="h-4 w-4" /> },
+          { key: 'pdf', label: 'PDF Invoice / List', icon: <FileText className="h-3.5 w-3.5" /> },
+          { key: 'photo', label: 'Photo / Camera (OCR)', icon: <Camera className="h-3.5 w-3.5" /> },
+          { key: 'csv', label: 'CSV / Excel Sheet', icon: <FileSpreadsheet className="h-3.5 w-3.5" /> },
+          { key: 'text', label: 'Paste List Text', icon: <ScanLine className="h-3.5 w-3.5" /> },
         ].map((item) => (
           <button
             key={item.key}
             onClick={() => { setTab(item.key as typeof tab); setNotice(''); }}
-            className={`flex items-center justify-center gap-2 p-3 rounded-2xl border text-xs font-bold transition-all ${
+            className={`flex items-center justify-center gap-2 px-3 py-2 rounded-[6px] text-xs font-medium transition-colors ${
               tab === item.key
-                ? 'bg-electric-blue text-white border-electric-blue shadow-sm'
-                : 'bg-surface-card border-surface-border text-ink-muted hover:text-ink'
+                ? 'bg-surface-card text-ink border border-surface-border shadow-card font-semibold'
+                : 'text-ink-muted hover:text-ink border border-transparent'
             }`}
           >
             {item.icon}
@@ -653,21 +653,21 @@ export default function PhotoPdfImportPage() {
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-[11px] font-semibold text-ink-subtle">Mode:</span>
-              <div className="inline-flex rounded-full bg-surface-low border border-surface-border p-0.5">
+              <div className="inline-flex rounded-[6px] bg-surface-low border border-surface-border p-0.5">
                 <button
                   type="button"
                   onClick={() => setInstantAutoSave(false)}
-                  className={`px-3 py-1 rounded-full text-[11px] font-bold transition-colors ${
-                    !instantAutoSave ? 'bg-electric-blue text-white shadow-sm' : 'text-ink-muted hover:text-ink'
+                  className={`px-2.5 py-1 rounded-[4px] text-[11px] font-medium transition-colors ${
+                    !instantAutoSave ? 'bg-ink text-surface-card' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
-                  Review First (Recommended)
+                  Review First
                 </button>
                 <button
                   type="button"
                   onClick={() => setInstantAutoSave(true)}
-                  className={`px-3 py-1 rounded-full text-[11px] font-bold transition-colors ${
-                    instantAutoSave ? 'bg-emerald-600 text-white shadow-sm' : 'text-ink-muted hover:text-ink'
+                  className={`px-2.5 py-1 rounded-[4px] text-[11px] font-medium transition-colors ${
+                    instantAutoSave ? 'bg-emerald-green text-white' : 'text-ink-muted hover:text-ink'
                   }`}
                 >
                   Instant Auto-Save
@@ -677,19 +677,19 @@ export default function PhotoPdfImportPage() {
           </div>
 
           {tab === 'photo' && (
-            <label className="h-10 px-4 rounded-xl bg-electric-blue hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shrink-0">
-              <Camera className="h-4 w-4" /> Upload / Capture Bill Photo
+            <label className="h-9 px-3.5 rounded-[7px] accent-btn text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer shrink-0">
+              <Camera className="h-4 w-4" /> Upload Bill Photo
               <input type="file" accept="image/*" capture="environment" className="hidden" onChange={handlePhotoSelect} />
             </label>
           )}
           {tab === 'pdf' && (
-            <label className="h-10 px-4 rounded-xl bg-electric-blue hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shrink-0">
+            <label className="h-9 px-3.5 rounded-[7px] accent-btn text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer shrink-0">
               <FileText className="h-4 w-4" /> Upload Supplier PDF
               <input type="file" accept=".pdf,application/pdf" className="hidden" onChange={handlePdfSelect} />
             </label>
           )}
           {tab === 'csv' && (
-            <label className="h-10 px-4 rounded-xl bg-electric-blue hover:bg-blue-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer shrink-0">
+            <label className="h-9 px-3.5 rounded-[7px] accent-btn text-[13px] font-medium inline-flex items-center justify-center gap-2 cursor-pointer shrink-0">
               <FileSpreadsheet className="h-4 w-4" /> Upload CSV / Excel
               <input type="file" accept=".csv,.xlsx,.xls" className="hidden" onChange={handleCsvSelect} />
             </label>
@@ -1060,11 +1060,11 @@ export default function PhotoPdfImportPage() {
           {/* Live Total Purchase, Selling Value & Expected Profit Summary */}
           <div className="rounded-2xl bg-surface-low border border-surface-border p-4 space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="rounded-xl bg-surface-card border border-surface-border p-3">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
+              <div className="rounded-[7px] bg-surface-card border border-surface-border p-3">
+                <div className="text-[11px] font-medium text-ink-subtle">
                   Total Purchase Bill ({activeRows.length} item{activeRows.length === 1 ? '' : 's'})
                 </div>
-                <div className="font-display font-extrabold text-xl font-mono text-ink mt-1">
+                <div className="font-mono font-semibold text-xl text-ink mt-1 tabular-nums">
                   ₹{estimatedTotal.toFixed(2)}
                 </div>
                 {estimatedGst > 0 && (
@@ -1073,11 +1073,11 @@ export default function PhotoPdfImportPage() {
                   </div>
                 )}
               </div>
-              <div className="rounded-xl bg-surface-card border border-surface-border p-3">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-subtle">
+              <div className="rounded-[7px] bg-surface-card border border-surface-border p-3">
+                <div className="text-[11px] font-medium text-ink-subtle">
                   Total Selling Value (Est.)
                 </div>
-                <div className="font-display font-extrabold text-xl font-mono text-electric-blue mt-1">
+                <div className="font-mono font-semibold text-xl text-ink mt-1 tabular-nums">
                   ₹{estimatedSellTotal.toFixed(2)}
                 </div>
                 <div className="text-[10.5px] text-ink-subtle mt-0.5">
@@ -1086,14 +1086,14 @@ export default function PhotoPdfImportPage() {
               </div>
             </div>
             <div
-              className={`rounded-xl border px-4 py-3 flex flex-wrap items-center justify-between gap-2 ${
+              className={`rounded-[7px] border px-4 py-3 flex flex-wrap items-center justify-between gap-2 ${
                 estimatedProfit >= 0
-                  ? 'bg-emerald-500/10 border-emerald-500/30'
-                  : 'bg-red-500/10 border-red-500/30'
+                  ? 'bg-emerald-50 border-emerald-200 dark:bg-emerald-500/10 dark:border-emerald-500/30'
+                  : 'bg-red-50 border-red-200 dark:bg-red-500/10 dark:border-red-500/30'
               }`}
             >
               <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-ink-subtle">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
                   Total Bill Profit (Expected)
                 </div>
                 <div className="text-[11px] text-ink-subtle">
@@ -1101,10 +1101,10 @@ export default function PhotoPdfImportPage() {
                 </div>
               </div>
               <div className="text-right">
-                <div className={`font-display font-extrabold text-2xl font-mono ${estimatedProfit >= 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-danger'}`}>
+                <div className={`font-mono font-semibold text-2xl tabular-nums ${estimatedProfit >= 0 ? 'text-emerald-800 dark:text-emerald-300' : 'text-danger'}`}>
                   {estimatedProfit >= 0 ? '+' : ''}₹{estimatedProfit.toFixed(2)}
                 </div>
-                <div className={`text-[11px] font-bold ${estimatedProfit >= 0 ? 'text-emerald-700 dark:text-emerald-300' : 'text-danger'}`}>
+                <div className={`text-[11px] font-mono font-medium ${estimatedProfit >= 0 ? 'text-emerald-800 dark:text-emerald-300' : 'text-danger'}`}>
                   Margin: {profitMarginPct.toFixed(1)}%
                 </div>
               </div>
