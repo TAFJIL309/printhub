@@ -1,0 +1,25 @@
+{
+  "appId": "in.printhub.erp.mobile",
+  "appName": "PRINT HUB ERP",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "url": "https://printhub-ashen.vercel.app",
+    "cleartext": false,
+    "errorPath": "offline.html",
+    "allowNavigation": [
+      "printhub-ashen.vercel.app"
+    ]
+  },
+  "android": {
+    "backgroundColor": "#091022",
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#091022"
+    }
+  }
+}
