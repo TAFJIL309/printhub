@@ -7,7 +7,16 @@
     "url": "https://printhub-ashen.vercel.app",
     "cleartext": false,
     "allowNavigation": [
-      "printhub-ashen.vercel.app"
+      "printhub-ashen.vercel.app",
+      "*.supabase.co",
+      "google.com",
+      "*.google.com",
+      "google.co.in",
+      "*.google.co.in",
+      "accounts.youtube.com",
+      "*.googleapis.com",
+      "*.gstatic.com",
+      "*.googleusercontent.com"
     ]
   },
   "android": {

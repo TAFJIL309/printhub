@@ -68,16 +68,21 @@ function isSameOrigin(targetUrl, baseOrigin) {
   }
 }
 
-/** Allow Google Sign-In OAuth redirects inside the desktop window so cookies stay inside Electron. */
+/** Allow Google Sign-In OAuth redirects (including helper domains like accounts.youtube.com SetSID) inside Electron so cookies stay in the app. */
 function isAllowedAuthUrl(targetUrl) {
   try {
     const parsed = new URL(targetUrl);
     if (parsed.protocol !== 'https:') return false;
     const h = parsed.hostname.toLowerCase();
     return (
-      h === 'accounts.google.com' ||
-      h === 'accounts.google.co.in' ||
-      h === 'oauth2.googleapis.com' ||
+      h === 'google.com' ||
+      h.endsWith('.google.com') ||
+      h === 'google.co.in' ||
+      h.endsWith('.google.co.in') ||
+      h === 'accounts.youtube.com' ||
+      h.endsWith('.googleapis.com') ||
+      h.endsWith('.gstatic.com') ||
+      h.endsWith('.googleusercontent.com') ||
       h.endsWith('.supabase.co')
     );
   } catch {
@@ -261,29 +266,48 @@ function createWindow() {
     flushCookiesSafe();
   });
 
-  // External links (WhatsApp wa.me, tel:, mailto:, other domains) open in OS browser/app
-  // Google OAuth popups stay inside app so session cookie persists in Electron
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    const appOrigin = getConfiguredUrl();
-    if (isSameOrigin(url, appOrigin) || isAllowedAuthUrl(url)) {
-      return { action: 'allow' };
-    }
-    if (/^(https?:|mailto:|tel:)/i.test(url)) {
-      shell.openExternal(url);
-    }
-    return { action: 'deny' };
-  });
-
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url.startsWith('file://')) return;
-    const appOrigin = getConfiguredUrl();
-    if (appOrigin && !isSameOrigin(url, appOrigin) && !isAllowedAuthUrl(url)) {
-      event.preventDefault();
+  function attachNavPolicy(contents) {
+    contents.setWindowOpenHandler(({ url }) => {
+      const appOrigin = getConfiguredUrl();
+      if (isSameOrigin(url, appOrigin) || isAllowedAuthUrl(url)) {
+        return {
+          action: 'allow',
+          overrideBrowserWindowOptions: {
+            width: 520,
+            height: 680,
+            parent: mainWindow || undefined,
+            autoHideMenuBar: true,
+            webPreferences: {
+              contextIsolation: true,
+              nodeIntegration: false,
+              sandbox: true,
+            },
+          },
+        };
+      }
       if (/^(https?:|mailto:|tel:)/i.test(url)) {
         shell.openExternal(url);
       }
-    }
-  });
+      return { action: 'deny' };
+    });
+
+    contents.on('did-create-window', (childWin) => {
+      attachNavPolicy(childWin.webContents);
+    });
+
+    contents.on('will-navigate', (event, url) => {
+      if (url.startsWith('file://')) return;
+      const appOrigin = getConfiguredUrl();
+      if (appOrigin && !isSameOrigin(url, appOrigin) && !isAllowedAuthUrl(url)) {
+        event.preventDefault();
+        if (/^(https?:|mailto:|tel:)/i.test(url)) {
+          shell.openExternal(url);
+        }
+      }
+    });
+  }
+
+  attachNavPolicy(mainWindow.webContents);
 
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, _desc, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;

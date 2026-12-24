@@ -44,6 +44,18 @@ public class MainActivity extends BridgeActivity {
                         }
                         return true;
                     }
+                    if ("https".equals(scheme) && (
+                        "printhub-ashen.vercel.app".equals(host) ||
+                        host.endsWith(".supabase.co") ||
+                        "google.com".equals(host) || host.endsWith(".google.com") ||
+                        "google.co.in".equals(host) || host.endsWith(".google.co.in") ||
+                        "accounts.youtube.com".equals(host) ||
+                        host.endsWith(".googleapis.com") ||
+                        host.endsWith(".gstatic.com") ||
+                        host.endsWith(".googleusercontent.com")
+                    )) {
+                        return false;
+                    }
                     return super.shouldOverrideUrlLoading(view, request);
                 }
             });
