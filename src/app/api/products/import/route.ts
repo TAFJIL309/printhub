@@ -47,9 +47,25 @@ export async function POST(req: Request) {
     let updated = 0;
 
     await db.transaction(async () => {
+      const allSkuRows = await db
+        .prepare('SELECT sku FROM products WHERE business_id = ?')
+        .all<{ sku: string }>(auth.user.businessId);
+      const usedSkus = new Set(allSkuRows.map((x) => String(x.sku || '').trim().toLowerCase()).filter(Boolean));
+      const nextUniqueSku = (desired: string): string => {
+        const base = desired.trim() || `IMP-${Date.now().toString().slice(-5)}`;
+        let candidate = base;
+        let n = 2;
+        while (usedSkus.has(candidate.toLowerCase())) {
+          candidate = `${base}-${n}`;
+          n += 1;
+        }
+        usedSkus.add(candidate.toLowerCase());
+        return candidate;
+      };
+
       for (const r of rows) {
         const cleanName = String(r.name || '').trim();
-        const cleanSku = String(r.sku || '').trim() || `IMP-${Date.now().toString().slice(-5)}-${imported + updated}`;
+        const reqSku = String(r.sku || '').trim();
         if (!cleanName) continue;
 
         const qtyToAdd = Math.max(0, Number(r.openingStock || 0));
@@ -59,11 +75,18 @@ export async function POST(req: Request) {
         const whP = toPaise(r.wholesalePrice || r.sellingPrice || 0);
         const img = r.imageUrl ?? imageUrl ?? null;
 
-        const existing = await db
-          .prepare(
-            'SELECT id, cost_price_paise FROM products WHERE business_id = ? AND deleted_at IS NULL AND (lower(sku) = lower(?) OR lower(name) = lower(?)) LIMIT 1'
-          )
-          .get<{ id: string; cost_price_paise: number }>(auth.user.businessId, cleanSku, cleanName);
+        const matchBySku = reqSku && !reqSku.toLowerCase().startsWith('imp-');
+        const existing = matchBySku
+          ? await db
+              .prepare(
+                'SELECT id, cost_price_paise FROM products WHERE business_id = ? AND deleted_at IS NULL AND (lower(sku) = lower(?) OR lower(name) = lower(?)) LIMIT 1'
+              )
+              .get<{ id: string; cost_price_paise: number }>(auth.user.businessId, reqSku, cleanName)
+          : await db
+              .prepare(
+                'SELECT id, cost_price_paise FROM products WHERE business_id = ? AND deleted_at IS NULL AND lower(name) = lower(?) LIMIT 1'
+              )
+              .get<{ id: string; cost_price_paise: number }>(auth.user.businessId, cleanName);
 
         if (existing) {
           const inv = await db
@@ -92,14 +115,15 @@ export async function POST(req: Request) {
           updated += 1;
         } else {
           const id = crypto.randomUUID();
-          const bc = r.barcode || `PH${cleanSku.replace(/[^A-Z0-9]/gi, '').slice(0, 10)}${imported}`;
+          const uniqueSku = nextUniqueSku(reqSku || `IMP-${Date.now().toString().slice(-5)}-${imported + updated}`);
+          const bc = r.barcode || `PH${uniqueSku.replace(/[^A-Z0-9]/gi, '').slice(0, 10)}${imported}${Math.floor(Math.random() * 90 + 10)}`;
           await db
             .prepare(
               `INSERT INTO products (id, business_id, sku, barcode, name, brand, hsn_code, image_url, purchase_price_paise, cost_price_paise, mrp_paise, selling_price_paise, wholesale_price_paise, opening_stock, min_stock, unit, gst_rate)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
             )
             .run(
-              id, auth.user.businessId, cleanSku, bc, cleanName, r.brand || null, r.hsnCode || null, img,
+              id, auth.user.businessId, uniqueSku, bc, cleanName, r.brand || null, r.hsnCode || null, img,
               costP, costP, mrpP, sellP, whP, qtyToAdd, Number(r.minStock || 5), r.unit || 'pcs', Number(r.gstRate || 0)
             );
           await db

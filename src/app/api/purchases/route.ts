@@ -165,6 +165,22 @@ export async function POST(req: Request) {
     const branchId = String(body.branchId || auth.user.defaultBranchId || '').trim() ||
       (await db.prepare('SELECT id FROM branches WHERE business_id = ? ORDER BY is_head_office DESC, code ASC LIMIT 1').get<{ id: string }>(auth.user.businessId))?.id || '';
 
+    const allSkuRows = await db
+      .prepare('SELECT sku FROM products WHERE business_id = ?')
+      .all<{ sku: string }>(auth.user.businessId);
+    const usedSkus = new Set(allSkuRows.map((r) => String(r.sku || '').trim().toLowerCase()).filter(Boolean));
+    const nextUniqueSku = (desired: string): string => {
+      const base = desired.trim() || `SKU-${Date.now().toString().slice(-5)}`;
+      let candidate = base;
+      let n = 2;
+      while (usedSkus.has(candidate.toLowerCase())) {
+        candidate = `${base}-${n}`;
+        n += 1;
+      }
+      usedSkus.add(candidate.toLowerCase());
+      return candidate;
+    };
+
     const rawItems = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
     const resolvedItems = [];
     for (let i = 0; i < rawItems.length; i++) {
@@ -194,15 +210,21 @@ export async function POST(req: Request) {
             autoCreatedProducts++;
           }
         } else {
-          const prod = await db
-            .prepare('SELECT id FROM products WHERE business_id = ? AND lower(name) = lower(?) AND deleted_at IS NULL LIMIT 1')
-            .get<{ id: string }>(auth.user.businessId, itemName);
+          const reqSku = String(it.sku || '').trim();
+          const matchBySku = reqSku && !reqSku.toLowerCase().startsWith('imp-');
+          const prod = matchBySku
+            ? await db
+                .prepare('SELECT id FROM products WHERE business_id = ? AND deleted_at IS NULL AND (lower(name) = lower(?) OR lower(sku) = lower(?)) LIMIT 1')
+                .get<{ id: string }>(auth.user.businessId, itemName, reqSku)
+            : await db
+                .prepare('SELECT id FROM products WHERE business_id = ? AND lower(name) = lower(?) AND deleted_at IS NULL LIMIT 1')
+                .get<{ id: string }>(auth.user.businessId, itemName);
           if (prod) {
             itemId = prod.id;
           } else {
             itemId = crypto.randomUUID();
-            const sku = String(it.sku || `SKU-${Date.now().toString().slice(-5)}-${i + 1}`);
-            const barcode = `PH${Date.now().toString().slice(-7)}${i}`;
+            const sku = nextUniqueSku(reqSku || `SKU-${Date.now().toString().slice(-5)}-${i + 1}`);
+            const barcode = `PH${Date.now().toString().slice(-7)}${String(i).padStart(2, '0')}${Math.floor(Math.random() * 90 + 10)}`;
             const costP = toPaise(unitCost);
             const customSell = Number(it.sellingPriceRupees || 0);
             const customMrp = Number(it.mrpRupees || 0);
