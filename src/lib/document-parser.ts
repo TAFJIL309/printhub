@@ -253,6 +253,23 @@ function inferItemNumbers(rawTokens: string[], fallbackUnit?: string): {
   };
 }
 
+const MONTH_MAP: Record<string, string> = {
+  jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
+  jul: '07', aug: '08', sep: '09', sept: '09', oct: '10', nov: '11', dec: '12',
+};
+
+// Matches Tally "Due on" & Indian bill dates: 8-Jul-24, 08-Jul-2024, 12/Aug/25, 08/07/2024, 2024-07-08, 24.12.2026
+const INLINE_DATE_RE = /\b(?:\d{1,2}[\s\-/.](?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[\s\-/.]\d{2,4}|\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|20\d{2}[/\-.]\d{1,2}[/\-.]\d{1,2})\b/gi;
+
+function stripDatesFromLine(s: string): string {
+  return s
+    .replace(INLINE_DATE_RE, ' ')
+    .replace(/\|\s*\|/g, '|')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[-:|,.\s]+|[-:|,.\s]+$/g, '')
+    .trim();
+}
+
 /**
  * Deeply parses extracted text lines from PDF invoices, OCR photos, or pasted
  * supplier lists into structured inventory rows with HSN, GST%, Purchase/Selling/MRP,
@@ -268,9 +285,14 @@ export function parseProductsFromText(rawText: string): ExtractedProductRow[] {
   const out: ExtractedProductRow[] = [];
   let pendingNamePrefix = '';
 
-  for (const line of rawLines) {
-    if (isNoiseLine(line)) {
+  for (const rawLine of rawLines) {
+    if (isNoiseLine(rawLine)) {
       pendingNamePrefix = '';
+      continue;
+    }
+    // Strip Tally "Due On" dates (e.g. "8-Jul-24", "24/12/2026") so they never stick to product names
+    const line = stripDatesFromLine(rawLine);
+    if (!line || line.length < 2 || isNoiseLine(line)) {
       continue;
     }
 
@@ -495,14 +517,19 @@ export function parsePurchaseBillFromText(rawText: string): ParsedPurchaseBill {
     invoiceNumber = invMatch[1].trim();
   }
 
-  // Date (DD-MM-YYYY, DD/MM/YYYY, or YYYY-MM-DD)
+  // Date (YYYY-MM-DD, DD-MM-YYYY, DD/MM/YYYY, or Tally DD-MMM-YY like "8-Jul-24")
   let invoiceDate = '';
   const isoDate = cleanText.match(/\b(20\d{2})[-/](0?[1-9]|1[0-2])[-/](0?[1-9]|[12]\d|3[01])\b/);
   const inDate = cleanText.match(/\b(0?[1-9]|[12]\d|3[01])[-/](0?[1-9]|1[0-2])[-/](20\d{2})\b/);
+  const monDate = cleanText.match(/\b(0?[1-9]|[12]\d|3[01])[\s\-/.](jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[\s\-/.](\d{2,4})\b/i);
   if (isoDate) {
     invoiceDate = `${isoDate[1]}-${isoDate[2].padStart(2, '0')}-${isoDate[3].padStart(2, '0')}`;
   } else if (inDate) {
     invoiceDate = `${inDate[3]}-${inDate[2].padStart(2, '0')}-${inDate[1].padStart(2, '0')}`;
+  } else if (monDate) {
+    const yr = monDate[3].length === 2 ? `20${monDate[3]}` : monDate[3];
+    const mo = MONTH_MAP[monDate[2].toLowerCase()] || '01';
+    invoiceDate = `${yr}-${mo}-${monDate[1].padStart(2, '0')}`;
   }
 
   // Supplier Name (explicit label first, otherwise top business line)
