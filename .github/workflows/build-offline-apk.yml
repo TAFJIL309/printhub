@@ -1,0 +1,149 @@
+name: Build Offline Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Separate GitHub Release tag (must start with android-v)'
+        required: false
+        default: 'android-v1.0.0'
+        type: string
+  push:
+    tags:
+      - 'android-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: offline-android
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Validate offline web scripts
+        run: |
+          node --check www/defaults.js
+          node --check www/app.js
+          node -e "JSON.parse(require('node:fs').readFileSync('package.json','utf8')); console.log('package.json OK')"
+          node -e "JSON.parse(require('node:fs').readFileSync('capacitor.config.json','utf8')); console.log('capacitor.config.json OK')"
+
+      - name: Install Capacitor & QR dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Bundle offline QR generator
+        run: npm run bundle:qr
+
+      - name: Generate native Android project
+        run: npx cap add android
+
+      - name: Inject native Android Print & Save-PDF plugin
+        run: |
+          DEST="android/app/src/main/java/in/printhub/offline/app"
+          mkdir -p "$DEST"
+          cp native/PrintHubPrintPlugin.java "$DEST/PrintHubPrintPlugin.java"
+          cp native/MainActivity.java "$DEST/MainActivity.java"
+
+      - name: Generate crisp PRINT HUB launcher icons
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          import os
+          from PIL import Image
+          src = Image.open('resources/icon.png').convert('RGBA')
+          sizes = {'mipmap-mdpi': 48, 'mipmap-hdpi': 72, 'mipmap-xhdpi': 96, 'mipmap-xxhdpi': 144, 'mipmap-xxxhdpi': 192}
+          for folder, sz in sizes.items():
+              out_dir = os.path.join('android/app/src/main/res', folder)
+              os.makedirs(out_dir, exist_ok=True)
+              icon = src.resize((sz, sz), Image.Resampling.LANCZOS)
+              bg = Image.new('RGBA', (sz, sz), (247, 244, 238, 255))
+              pad = max(2, sz // 12)
+              inner = src.resize((sz - pad * 2, sz - pad * 2), Image.Resampling.LANCZOS)
+              bg.alpha_composite(inner, (pad, pad))
+              bg.convert('RGB').save(os.path.join(out_dir, 'ic_launcher.png'))
+              bg.convert('RGB').save(os.path.join(out_dir, 'ic_launcher_round.png'))
+              fg = Image.new('RGBA', (sz, sz), (0, 0, 0, 0))
+              fg_inner = src.resize((int(sz * 0.68), int(sz * 0.68)), Image.Resampling.LANCZOS)
+              off = (sz - fg_inner.width) // 2
+              fg.alpha_composite(fg_inner, (off, off))
+              fg.save(os.path.join(out_dir, 'ic_launcher_foreground.png'))
+          print('Android icons generated OK')
+          PY
+
+      - name: Sync web assets & plugins to Android
+        run: npx cap sync android
+
+      - name: Build installable Android APK (debug-signed for direct sideload)
+        working-directory: offline-android/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Verify and stage APK
+        run: |
+          VER=$(node -e "console.log(require('./package.json').version)")
+          OUT="dist/PRINT-HUB-Offline-Android-${VER}.apk"
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$OUT"
+          ls -lh "$OUT"
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PRINT-HUB-Offline-Android-APK
+          path: offline-android/dist/*.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish to separate GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          TAG="${INPUT_TAG:-android-v1.0.0}"
+          if [ "$EVENT_NAME" = "push" ] && [[ "$REF_NAME" == android-v* ]]; then
+            TAG="$REF_NAME"
+          fi
+          VER=$(node -e "console.log(require('./package.json').version)")
+          APK="dist/PRINT-HUB-Offline-Android-${VER}.apk"
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" "$APK" --clobber
+          else
+            TAG="$TAG" VER="$VER" node -e '
+              const fs = require("node:fs");
+              const tag = process.env.TAG;
+              const ver = process.env.VER;
+              const lines = [
+                `## PRINT HUB Offline - Android Mobile APK (${tag})`,
+                "",
+                `- **Installable APK:** \`PRINT-HUB-Offline-Android-${ver}.apk\` (direct install on Android phone; allow *Install unknown apps* when prompted)`,
+                "- **100% Offline & ZERO Login:** Opens straight into mobile POS Billing Counter",
+                "- **Mobile-First Optimized:** Bottom nav (POS / Bills / Orders / Items / More), sticky floating Cart bar + checkout sheet, touch-friendly cards, 16px no-zoom inputs, hardware Back button & safe-area support",
+                "- **Includes:** Native Android Print & Save-as-PDF dialog, offline UPI QR code, 44 pre-loaded print services, Flex Sq.ft Calculator, auto-split payment, <5 Low Stock warning, Customers/Khata, Expenses & JSON backup share",
+                "- **Separate App ID:** `in.printhub.offline.app` (does NOT affect online ERP v1.2.2 or Windows EXE offline-v1.0.0)"
+              ];
+              fs.writeFileSync("/tmp/release_notes.md", lines.join("\n"));
+            '
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" "$APK" --title "PRINT HUB Offline Android $TAG (.apk)" --notes-file /tmp/release_notes.md
+          fi

@@ -1,0 +1,17 @@
+{
+  "appId": "in.printhub.offline.app",
+  "appName": "PRINT HUB Offline",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#F7F4EE",
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "LIGHT",
+      "backgroundColor": "#F7F4EE"
+    }
+  }
+}

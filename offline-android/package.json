@@ -1,0 +1,23 @@
+{
+  "name": "print-hub-offline-android",
+  "version": "1.0.0",
+  "description": "PRINT HUB – 100% Offline No-Login Android Mobile ERP & POS APK (Powered by OrinaTech)",
+  "private": true,
+  "scripts": {
+    "bundle:qr": "esbuild node_modules/qrcode/lib/browser.js --bundle --minify --format=iife --global-name=QRCode --outfile=www/vendor/qrcode.min.js",
+    "sync": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/app": "^6.0.2",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/filesystem": "^6.0.3",
+    "@capacitor/share": "^6.0.3",
+    "@capacitor/status-bar": "^6.0.2",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0",
+    "esbuild": "^0.25.0"
+  }
+}
