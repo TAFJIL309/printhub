@@ -1272,7 +1272,7 @@ export default function PrintOrdersPage() {
         <>
           <Card className="p-3.5 flex flex-col sm:flex-row gap-2.5">
             <div className="relative flex-1">
-              <Search className="h-4 w-4 text-ink-subtle absolute left-3 top-3" />
+              <Search className="h-4 w-4 text-ink-subtle absolute left-3 top-2.5" />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -1308,18 +1308,18 @@ export default function PrintOrdersPage() {
           ) : (
             <>
               {/* Desktop Table */}
-              <Card className="hidden md:block overflow-hidden">
+              <Card className="hidden xl:block overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="bg-surface-low border-b border-surface-border text-[11px] uppercase tracking-wider text-ink-subtle">
+                  <table className="w-full text-[13px]">
+                    <thead className="bg-surface-low border-b border-surface-border text-[10.5px] uppercase tracking-wider text-ink-subtle">
                       <tr>
-                        <th className="py-3 px-4 text-left whitespace-nowrap">Order #</th>
-                        <th className="py-3 px-4 text-left whitespace-nowrap">Customer &amp; Mobile</th>
-                        <th className="py-3 px-4 text-left whitespace-nowrap">Job Details</th>
-                        <th className="py-3 px-4 text-left whitespace-nowrap">Delivery</th>
-                        <th className="py-3 px-4 text-right whitespace-nowrap">Amount</th>
-                        <th className="py-3 px-4 text-center whitespace-nowrap">Status</th>
-                        <th className="py-3 px-4 text-right whitespace-nowrap">Actions</th>
+                        <th className="py-2.5 px-3 text-left whitespace-nowrap">Order #</th>
+                        <th className="py-2.5 px-2.5 text-left">Customer</th>
+                        <th className="py-2.5 px-2.5 text-left">Job Details</th>
+                        <th className="py-2.5 px-2.5 text-left whitespace-nowrap">Delivery</th>
+                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Amount</th>
+                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Status</th>
+                        <th className="py-2.5 px-3 text-right whitespace-nowrap">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-surface-border">
@@ -1330,9 +1330,9 @@ export default function PrintOrdersPage() {
                         const remPaise = Number(o.remaining_paise || 0);
                         return (
                           <tr key={String(o.id)} className="hover:bg-surface-low/60">
-                            <td className="py-3 px-4 whitespace-nowrap">
-                              <div className="font-mono font-bold text-electric-blue">{String(o.order_number)}</div>
-                              <div className="text-[10px] font-mono text-ink-subtle flex items-center gap-1.5">
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <div className="font-mono font-bold text-xs text-electric-blue">{String(o.order_number)}</div>
+                              <div className="text-[10px] font-mono text-ink-subtle flex items-center gap-1">
                                 {String(o.job_card_number || '')}
                                 {Number(o.design_file_count || 0) > 0 && (
                                   <span className="inline-flex items-center gap-0.5 text-purple font-semibold">
@@ -1341,69 +1341,69 @@ export default function PrintOrdersPage() {
                                 )}
                               </div>
                             </td>
-                            <td className="py-3 px-4 whitespace-nowrap">
-                              <div className="font-semibold text-ink">{String(o.customer_name)}</div>
+                            <td className="py-2.5 px-2.5 max-w-[165px]">
+                              <div className="font-semibold text-ink truncate" title={String(o.customer_name)}>{String(o.customer_name)}</div>
                               {mobile ? (
-                                <a href={`tel:${mobile}`} className="text-[11px] font-mono text-ink-subtle hover:text-electric-blue flex items-center gap-1 mt-0.5">
-                                  <Phone className="h-3 w-3" /> {mobile}
+                                <a href={`tel:${mobile}`} className="text-[11px] font-mono text-ink-subtle hover:text-electric-blue inline-flex items-center gap-1 mt-0.5 whitespace-nowrap">
+                                  <Phone className="h-3 w-3 shrink-0" /> {mobile}
                                 </a>
                               ) : (
                                 <span className="text-[11px] text-ink-subtle">No mobile</span>
                               )}
                             </td>
-                            <td className="py-3 px-4 min-w-[170px]">
-                              <div className="text-xs font-semibold text-ink">{String(o.service_type)}</div>
-                              <div className="text-[11px] text-ink-subtle whitespace-nowrap">
-                                {String(o.dimensions || '')} · Qty {String(o.qty)}
+                            <td className="py-2.5 px-2.5 max-w-[190px]">
+                              <div className="text-xs font-semibold text-ink truncate" title={String(o.service_type)}>{String(o.service_type)}</div>
+                              <div className="text-[11px] text-ink-subtle truncate">
+                                {o.dimensions ? `${String(o.dimensions)} · ` : ''}Qty {String(o.qty)}
                               </div>
                             </td>
-                            <td className="py-3 px-4 text-xs whitespace-nowrap">
+                            <td className="py-2.5 px-2.5 text-xs whitespace-nowrap">
                               <div>{o.delivery_date ? formatDateIST(String(o.delivery_date)) : '—'}</div>
                               {o.priority === 'urgent' && <Badge tone="red" className="mt-1">URGENT</Badge>}
                             </td>
-                            <td className="py-3 px-4 text-right font-mono text-xs whitespace-nowrap">
+                            <td className="py-2.5 px-2.5 text-right font-mono text-xs whitespace-nowrap">
                               <div className="font-bold text-ink">{formatINR(Number(o.order_amount_paise))}</div>
                               <div className={remPaise > 0 ? 'text-danger font-semibold' : 'text-emerald-green'}>
                                 {remPaise > 0 ? `Bal: ${formatINR(remPaise)}` : 'Paid'}
                               </div>
                             </td>
-                            <td className="py-3 px-4 text-center whitespace-nowrap">
+                            <td className="py-2.5 px-2 text-center whitespace-nowrap">
                               <select
                                 value={String(o.status)}
                                 onChange={(e) => handleStatusChange(String(o.id), e.target.value)}
-                                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border border-surface-border focus:outline-none cursor-pointer ${st?.bg || 'bg-surface-high text-ink'}`}
+                                className={`px-2 py-1 rounded-full text-[11px] font-semibold border border-surface-border focus:outline-none cursor-pointer max-w-[126px] ${st?.bg || 'bg-surface-high text-ink'}`}
                               >
                                 {PRINT_ORDER_STATUSES.map((s) => (
                                   <option key={s.key} value={s.key} className="bg-surface-card text-ink">{s.label}</option>
                                 ))}
                               </select>
                             </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-1">
                                 {o.invoice_id ? (
                                   <Link href={`/invoices/${String(o.invoice_id)}`}>
-                                    <Button size="sm" variant="outline" className="text-electric-blue" title="View Converted Invoice">
+                                    <Button size="sm" variant="outline" className="h-7 px-2 text-xs text-electric-blue" title="View Converted Invoice">
                                       <ReceiptIndianRupee className="h-3.5 w-3.5" /> {String(o.invoice_number || 'Bill')}
                                     </Button>
                                   </Link>
                                 ) : (
-                                  <Button size="sm" variant="emerald" onClick={() => openConvertModal(o)} title="Convert Order to Bill">
+                                  <Button size="sm" variant="emerald" className="h-7 px-2.5 text-xs" onClick={() => openConvertModal(o)} title="Convert Order to Bill">
                                     <ReceiptIndianRupee className="h-3.5 w-3.5" /> Bill
                                   </Button>
                                 )}
                                 {remPaise > 0 && defaultUpi && (
-                                  <Button size="sm" variant="outline" onClick={() => setQrOrder(o)} title="Show Balance UPI QR">
+                                  <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => setQrOrder(o)} title="Show Balance UPI QR">
                                     <QrCode className="h-3.5 w-3.5" />
                                   </Button>
                                 )}
-                                <Button size="sm" variant="outline" onClick={() => handleRepeatOrder(o)} title="Repeat / Duplicate Order">
+                                <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => handleRepeatOrder(o)} title="Repeat / Duplicate Order">
                                   <Copy className="h-3.5 w-3.5" />
                                 </Button>
                                 {waDigits.length === 10 && (
                                   <Button
-                                    size="sm"
+                                    size="icon"
                                     variant="outline"
-                                    className="text-emerald-600 dark:text-emerald-400"
+                                    className="h-7 w-7 text-emerald-600 dark:text-emerald-400"
                                     onClick={() => handleWhatsAppOrder(o, st?.label || String(o.status))}
                                     title="Share Order Slip PDF on WhatsApp"
                                   >
@@ -1411,9 +1411,9 @@ export default function PrintOrdersPage() {
                                   </Button>
                                 )}
                                 <Link href={`/jobs/${o.id}`}>
-                                  <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /></Button>
+                                  <Button size="icon" variant="outline" className="h-7 w-7" title="View Job Card"><Eye className="h-3.5 w-3.5" /></Button>
                                 </Link>
-                                <Button size="sm" variant="outline" onClick={() => setDeleteOrderTarget(o)} title="Delete Order" className="text-danger">
+                                <Button size="icon" variant="outline" onClick={() => setDeleteOrderTarget(o)} title="Delete Order" className="h-7 w-7 text-danger">
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </Button>
                               </div>
@@ -1426,8 +1426,8 @@ export default function PrintOrdersPage() {
                 </div>
               </Card>
 
-              {/* Mobile Cards */}
-              <div className="md:hidden space-y-3">
+              {/* Mobile & Compact Screen Cards */}
+              <div className="xl:hidden grid grid-cols-1 md:grid-cols-2 gap-3">
                 {filtered.map((o) => {
                   const st = PRINT_ORDER_STATUSES.find((s) => s.key === o.status);
                   const mobile = String(o.customer_mobile || '');
@@ -1458,7 +1458,7 @@ export default function PrintOrdersPage() {
                             <option key={s.key} value={s.key} className="bg-surface-card text-ink">{s.label}</option>
                           ))}
                         </select>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {o.invoice_id ? (
                             <Link href={`/invoices/${String(o.invoice_id)}`}><Button size="sm" variant="outline"><ReceiptIndianRupee className="h-3.5 w-3.5" /></Button></Link>
                           ) : (
