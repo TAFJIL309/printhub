@@ -641,7 +641,8 @@ export default function PrintOrdersPage() {
       });
       setConvertTarget(null);
       loadOrders();
-      if (d.invoiceId) router.push(`/invoices/${d.invoiceId}`);
+      const targetInvoiceRef = d.saleId || d.invoiceId;
+      if (targetInvoiceRef) router.push(`/invoices/${targetInvoiceRef}`);
     } finally {
       setConverting(false);
     }
@@ -1381,7 +1382,7 @@ export default function PrintOrdersPage() {
                             <td className="py-2.5 px-3 text-right whitespace-nowrap">
                               <div className="inline-flex items-center gap-1">
                                 {o.invoice_id ? (
-                                  <Link href={`/invoices/${String(o.invoice_id)}`}>
+                                  <Link href={`/invoices/${String(o.sale_id || o.invoice_id)}`}>
                                     <Button size="sm" variant="outline" className="h-7 px-2 text-xs text-electric-blue" title="View Converted Invoice">
                                       <ReceiptIndianRupee className="h-3.5 w-3.5" /> {String(o.invoice_number || 'Bill')}
                                     </Button>
@@ -1460,7 +1461,7 @@ export default function PrintOrdersPage() {
                         </select>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {o.invoice_id ? (
-                            <Link href={`/invoices/${String(o.invoice_id)}`}><Button size="sm" variant="outline"><ReceiptIndianRupee className="h-3.5 w-3.5" /></Button></Link>
+                            <Link href={`/invoices/${String(o.sale_id || o.invoice_id)}`}><Button size="sm" variant="outline"><ReceiptIndianRupee className="h-3.5 w-3.5" /></Button></Link>
                           ) : (
                             <Button size="sm" variant="emerald" onClick={() => openConvertModal(o)}>Bill</Button>
                           )}

@@ -17,6 +17,8 @@ export interface AsyncDb {
   rawSqlite?: DatabaseSync;
 }
 
+const sqliteTxDepth = new WeakMap<DatabaseSync, number>();
+
 export function wrapSqliteAsAsync(sqliteDb: DatabaseSync, mode: WorkspaceMode): AsyncDb {
   return {
     dialect: 'sqlite',
@@ -41,7 +43,30 @@ export function wrapSqliteAsAsync(sqliteDb: DatabaseSync, mode: WorkspaceMode): 
       sqliteDb.exec(sql);
     },
     async transaction<T>(fn: () => Promise<T>): Promise<T> {
+      const depth = sqliteTxDepth.get(sqliteDb) ?? 0;
+      if (depth > 0) {
+        const sp = `sp_${depth}`;
+        sqliteDb.exec(`SAVEPOINT ${sp}`);
+        sqliteTxDepth.set(sqliteDb, depth + 1);
+        try {
+          const result = await fn();
+          sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`);
+          return result;
+        } catch (err) {
+          try {
+            sqliteDb.exec(`ROLLBACK TO SAVEPOINT ${sp}`);
+            sqliteDb.exec(`RELEASE SAVEPOINT ${sp}`);
+          } catch {
+            // Ignore savepoint rollback failure
+          }
+          throw err;
+        } finally {
+          sqliteTxDepth.set(sqliteDb, depth);
+        }
+      }
+
       sqliteDb.exec('BEGIN IMMEDIATE');
+      sqliteTxDepth.set(sqliteDb, 1);
       try {
         const result = await fn();
         sqliteDb.exec('COMMIT');
@@ -53,6 +78,8 @@ export function wrapSqliteAsAsync(sqliteDb: DatabaseSync, mode: WorkspaceMode): 
           // Ignore rollback error if aborted
         }
         throw err;
+      } finally {
+        sqliteTxDepth.set(sqliteDb, 0);
       }
     },
   };

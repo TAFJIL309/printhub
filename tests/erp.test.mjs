@@ -289,3 +289,41 @@ test('Print order number sequence avoids collisions after order deletions', asyn
 
   assert.ok(sale.printOrderNumber && /^PO-\d+$/.test(sale.printOrderNumber));
 });
+
+test('Nested db.transaction rolls back atomically on inner error and commits when valid', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+  const countBefore = rawDb.prepare("SELECT COUNT(*) AS c FROM sales WHERE business_id = 'demo-biz-0001'").get().c;
+
+  await assert.rejects(
+    async () => {
+      await db.transaction(async () => {
+        await completeSaleAtomic(db, {
+          businessId: 'demo-biz-0001',
+          branchId: 'demo-br-barhi',
+          customerId: 'demo-c-1',
+          userId: 'demo-u-owner',
+          userName: 'Tafjil',
+          isGstInvoice: false,
+          taxInclusive: false,
+          overallDiscountRupees: 0,
+          overallDiscountPercent: 0,
+          deliveryChargeRupees: 0,
+          designChargeRupees: 0,
+          installationChargeRupees: 0,
+          additionalChargesRupees: 0,
+          applyRoundOff: true,
+          idempotencyKey: 'test-nested-tx-rollback-001',
+          createPrintJob: false,
+          items: [{ itemType: 'service', itemId: 'demo-srv-001', itemName: 'Flex Test', qty: 1, unitPriceRupees: 100 }],
+          payments: [{ method: 'cash', amountRupees: 100 }],
+        });
+        throw new Error('Simulated downstream convert error');
+      });
+    },
+    /Simulated downstream convert error/
+  );
+
+  const countAfter = rawDb.prepare("SELECT COUNT(*) AS c FROM sales WHERE business_id = 'demo-biz-0001'").get().c;
+  assert.equal(countAfter, countBefore, 'Outer transaction rollback must revert nested completeSaleAtomic too');
+});

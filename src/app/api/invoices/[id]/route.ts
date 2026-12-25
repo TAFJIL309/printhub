@@ -2,11 +2,22 @@ import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
 import { getAsyncDb, parseJsonValue } from '@/lib/db/adapter';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
   const { id } = await context.params;
+  const cleanId = decodeURIComponent(id).trim();
   const db = getAsyncDb(auth.user.workspaceMode);
+
+  let targetSaleId: string | null = null;
+  if (UUID_RE.test(cleanId)) {
+    const invRow = await db
+      .prepare('SELECT sale_id FROM invoices WHERE id = ? AND business_id = ? LIMIT 1')
+      .get<{ sale_id: string }>(cleanId, auth.user.businessId);
+    targetSaleId = invRow?.sale_id || cleanId;
+  }
 
   const sale = await db
     .prepare(
@@ -16,9 +27,9 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
        FROM sales s
        JOIN customers c ON c.id = s.customer_id
        JOIN branches b ON b.id = s.branch_id
-       WHERE (s.id = ? OR s.invoice_number = ?) AND s.business_id = ? LIMIT 1`
+       WHERE ${targetSaleId ? 's.id = ?' : 's.invoice_number = ?'} AND s.business_id = ? LIMIT 1`
     )
-    .get<Record<string, unknown>>(id, id, auth.user.businessId);
+    .get<Record<string, unknown>>(targetSaleId || cleanId, auth.user.businessId);
 
   if (!sale) return NextResponse.json({ error: 'Invoice not found' }, { status: 404 });
 

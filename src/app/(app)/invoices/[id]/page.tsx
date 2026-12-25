@@ -19,19 +19,55 @@ export default function InvoiceDetailPage() {
   const { toast } = useApp();
   const sheetRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [reloadTick, setReloadTick] = useState(0);
   const [format, setFormat] = useState<InvoiceTemplateFormat>('a4');
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
-    fetch(`/api/invoices/${params.id}`)
-      .then((r) => r.json())
-      .then((d) => {
+    let active = true;
+    setLoading(true);
+    setLoadError('');
+    fetch(`/api/invoices/${encodeURIComponent(params.id)}`, { cache: 'no-store' })
+      .then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        if (!active) return;
+        if (!r.ok || !d?.sale) {
+          setLoadError(String(d?.error || 'Invoice not found.'));
+          setData(null);
+          return;
+        }
         setData(d);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLoadError('Unable to load invoice. Check connection and retry.');
+        setData(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
-  }, [params.id]);
+    return () => {
+      active = false;
+    };
+  }, [params.id, reloadTick]);
 
-  if (!data || !data.sale) {
+  if (loading) {
     return <div className="py-12 text-center text-sm text-ink-subtle">Loading invoice...</div>;
+  }
+
+  if (loadError || !data?.sale) {
+    return (
+      <Card className="p-8 max-w-md mx-auto my-8 text-center space-y-3">
+        <div className="font-display font-semibold text-base text-ink">Invoice load nahi hua</div>
+        <p className="text-xs text-ink-subtle">{loadError || 'Invoice not found.'}</p>
+        <div className="flex items-center justify-center gap-2 pt-1">
+          <Button size="sm" variant="outline" onClick={() => setReloadTick((n) => n + 1)}>Retry</Button>
+          <Link href="/invoices"><Button size="sm">Back to Invoices</Button></Link>
+        </div>
+      </Card>
+    );
   }
 
   const sale = data.sale as Record<string, unknown>;
