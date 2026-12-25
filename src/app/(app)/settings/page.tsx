@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
 import { useApp } from '@/components/providers/AppProvider';
+import { FullResetSection } from '@/components/settings/FullResetSection';
 import { Badge, Button, Card, Input, Label, PageHeader, Textarea } from '@/components/ui/primitives';
 
 export default function SettingsPage() {
@@ -109,6 +110,8 @@ export default function SettingsPage() {
           ))}
         </div>
       </Card>
+
+      <FullResetSection />
     </div>
   );
 }

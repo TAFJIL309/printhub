@@ -14,6 +14,7 @@ const { wrapSqliteAsAsync } = await import('../src/lib/db/adapter.ts');
 const { translateSqliteToPostgres } = await import('../src/lib/db/postgres.ts');
 const { completeSaleAtomic, receivePurchaseAtomic, processSalesReturnAtomic } = await import('../src/lib/db/transactions.ts');
 const { deleteCustomerSafe } = await import('../src/lib/db/customer-delete.ts');
+const { resetErpDatabase } = await import('../src/lib/db/full-reset.ts');
 const { getBalanceSheet, getTrialBalance, getProfitAndLoss } = await import('../src/lib/db/accounting.ts');
 const { answerBusinessQuery } = await import('../src/lib/ai-engine.ts');
 
@@ -440,4 +441,87 @@ test('deleteCustomerSafe handles walkin guard, 409 refs, reassign to walkin, and
   assert.equal(rawDb.prepare('SELECT id FROM customers WHERE id = ?').get(custB), undefined);
   assert.equal(rawDb.prepare('SELECT id FROM sales WHERE id = ?').get(saleB.saleId), undefined);
   assert.equal(rawDb.prepare('SELECT COUNT(*) AS c FROM customer_ledger WHERE customer_id = ?').get(custB).c, 0);
+});
+
+test('resetErpDatabase enforces Owner, reason, double confirmation, phrase, and zeroes business tables', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+
+  const nonOwner = await resetErpDatabase(db, {
+    businessId: 'demo-biz-0001',
+    userId: 'demo-u-cashier',
+    userName: 'Aman Kumar',
+    isOwner: false,
+    reason: 'Cashier test reset',
+    confirmFirstStep: true,
+    confirmSecondStep: true,
+    confirmPhrase: 'RESET TO ZERO',
+    skipStorageCleanup: true,
+  });
+  assert.equal(nonOwner.status, 403);
+
+  const missingReason = await resetErpDatabase(db, {
+    businessId: 'demo-biz-0001',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isOwner: true,
+    reason: 'ab',
+    confirmFirstStep: true,
+    confirmSecondStep: true,
+    confirmPhrase: 'RESET TO ZERO',
+    skipStorageCleanup: true,
+  });
+  assert.equal(missingReason.status, 400);
+
+  const missingSecondConfirm = await resetErpDatabase(db, {
+    businessId: 'demo-biz-0001',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isOwner: true,
+    reason: 'Clean delivery reset for client',
+    confirmFirstStep: true,
+    confirmSecondStep: false,
+    confirmPhrase: 'RESET TO ZERO',
+    skipStorageCleanup: true,
+  });
+  assert.equal(missingSecondConfirm.status, 400);
+
+  const badPhrase = await resetErpDatabase(db, {
+    businessId: 'demo-biz-0001',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isOwner: true,
+    reason: 'Clean delivery reset for client',
+    confirmFirstStep: true,
+    confirmSecondStep: true,
+    confirmPhrase: 'RESET',
+    skipStorageCleanup: true,
+  });
+  assert.equal(badPhrase.status, 400);
+
+  const resetOk = await resetErpDatabase(db, {
+    businessId: 'demo-biz-0001',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isOwner: true,
+    reason: 'Clean delivery reset for client',
+    confirmFirstStep: true,
+    confirmSecondStep: true,
+    confirmPhrase: 'RESET TO ZERO',
+    includeServices: true,
+    includeUpiAndBank: true,
+    skipStorageCleanup: true,
+  });
+  assert.equal(resetOk.status, 200);
+
+  for (const tbl of ['sales', 'invoices', 'print_orders', 'purchases', 'products', 'inventory', 'services', 'suppliers', 'employees', 'expenses', 'payments', 'journal_entries', 'customer_ledger']) {
+    const cnt = rawDb.prepare(`SELECT COUNT(*) AS c FROM ${tbl} WHERE business_id = 'demo-biz-0001'`).get().c;
+    assert.equal(cnt, 0, `${tbl} must be zero after full reset`);
+  }
+  assert.equal(rawDb.prepare("SELECT COUNT(*) AS c FROM customers WHERE business_id = 'demo-biz-0001'").get().c, 1);
+  assert.equal(rawDb.prepare("SELECT outstanding_paise FROM customers WHERE business_id = 'demo-biz-0001' AND is_walkin = 1").get().outstanding_paise, 0);
+  assert.equal(rawDb.prepare("SELECT invoice_seq FROM branches WHERE business_id = 'demo-biz-0001' LIMIT 1").get().invoice_seq, 1);
+  const auditRow = rawDb.prepare("SELECT action, details_json FROM audit_logs WHERE business_id = 'demo-biz-0001' ORDER BY created_at DESC LIMIT 1").get();
+  assert.equal(auditRow.action, 'FULL_ERP_RESET');
+  assert.match(auditRow.details_json, /Clean delivery reset for client/);
 });

@@ -49,3 +49,42 @@ export async function downloadFromSupabaseBucket(
   const ab = await data.arrayBuffer();
   return Buffer.from(ab);
 }
+
+async function listBucketObjectsRecursive(
+  client: SupabaseClient,
+  bucket: string,
+  prefix: string
+): Promise<string[]> {
+  const results: string[] = [];
+  const { data, error } = await client.storage.from(bucket).list(prefix, { limit: 1000 });
+  if (error || !data) return results;
+  for (const item of data) {
+    const fullPath = prefix ? `${prefix}/${item.name}` : item.name;
+    if (item.id === null) {
+      results.push(...(await listBucketObjectsRecursive(client, bucket, fullPath)));
+    } else {
+      results.push(fullPath);
+    }
+  }
+  return results;
+}
+
+export async function purgeBucketPrefixFromSupabase(
+  bucket: 'design-files' | 'invoices' | 'purchase-bills' | 'receipts' | 'product-images',
+  prefix: string
+): Promise<number> {
+  const client = getSupabaseAdmin();
+  if (!client) return 0;
+  const paths = await listBucketObjectsRecursive(client, bucket, prefix);
+  if (paths.length === 0) return 0;
+  let removed = 0;
+  for (let i = 0; i < paths.length; i += 100) {
+    const chunk = paths.slice(i, i + 100);
+    const { data, error } = await client.storage.from(bucket).remove(chunk);
+    if (error) {
+      throw new Error(`Supabase Storage cleanup failed (${bucket}): ${error.message}`);
+    }
+    removed += Array.isArray(data) ? data.length : chunk.length;
+  }
+  return removed;
+}
