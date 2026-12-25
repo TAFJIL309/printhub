@@ -1,6 +1,6 @@
 {
   "name": "print-hub-erp-mobile",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "PRINT HUB – Smart ERP Pro Online Android App (Live Wrapper for https://printhub-ashen.vercel.app)",
   "private": true,
   "scripts": {
