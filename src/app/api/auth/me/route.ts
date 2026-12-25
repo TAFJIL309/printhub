@@ -56,39 +56,47 @@ export async function GET(req: Request) {
   let branches: unknown[] = [];
   let unreadNotifications = 0;
 
-  if (isPostgresMode()) {
-    const { rows } = await getPgPool().query<{
-      business: unknown;
-      branches: unknown[];
-      unread_count: number;
-    }>(
-      `SELECT
-         (SELECT row_to_json(b) FROM businesses b WHERE b.id = $1) AS business,
-         COALESCE((SELECT json_agg(row_to_json(r)) FROM (
-           SELECT id, code, name, city, invoice_prefix, is_head_office, is_active
-           FROM branches WHERE business_id = $1
-           ORDER BY is_head_office DESC, code ASC
-         ) r), '[]'::json) AS branches,
-         (SELECT COUNT(*) FROM notifications WHERE business_id = $1 AND is_read = FALSE) AS unread_count`,
-      [user.businessId]
+  try {
+    if (isPostgresMode()) {
+      const { rows } = await getPgPool().query<{
+        business: unknown;
+        branches: unknown[];
+        unread_count: number;
+      }>(
+        `SELECT
+           (SELECT row_to_json(b) FROM businesses b WHERE b.id = $1) AS business,
+           COALESCE((SELECT json_agg(row_to_json(r)) FROM (
+             SELECT id, code, name, city, invoice_prefix, is_head_office, is_active
+             FROM branches WHERE business_id = $1
+             ORDER BY is_head_office DESC, code ASC
+           ) r), '[]'::json) AS branches,
+           (SELECT COUNT(*) FROM notifications WHERE business_id = $1 AND is_read = FALSE) AS unread_count`,
+        [user.businessId]
+      );
+      business = rows[0]?.business ?? null;
+      branches = rows[0]?.branches ?? [];
+      unreadNotifications = Number(rows[0]?.unread_count || 0);
+    } else {
+      const db = getAsyncDb(user.workspaceMode);
+      const [bizRow, brRows, unreadRow] = await Promise.all([
+        db.prepare('SELECT * FROM businesses WHERE id = ?').get(user.businessId),
+        db
+          .prepare('SELECT id, code, name, city, invoice_prefix, is_head_office, is_active FROM branches WHERE business_id = ? ORDER BY is_head_office DESC, code ASC')
+          .all(user.businessId),
+        db
+          .prepare('SELECT COUNT(*) AS cnt FROM notifications WHERE business_id = ? AND is_read = 0')
+          .get<{ cnt: number }>(user.businessId),
+      ]);
+      business = bizRow ?? null;
+      branches = brRows;
+      unreadNotifications = Number(unreadRow?.cnt || 0);
+    }
+  } catch (err) {
+    console.error('[auth/me] Failed loading workspace metadata:', err instanceof Error ? err.message : err);
+    return NextResponse.json(
+      { authenticated: false, transientError: true, googleAuthEnabled },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } }
     );
-    business = rows[0]?.business ?? null;
-    branches = rows[0]?.branches ?? [];
-    unreadNotifications = Number(rows[0]?.unread_count || 0);
-  } else {
-    const db = getAsyncDb(user.workspaceMode);
-    const [bizRow, brRows, unreadRow] = await Promise.all([
-      db.prepare('SELECT * FROM businesses WHERE id = ?').get(user.businessId),
-      db
-        .prepare('SELECT id, code, name, city, invoice_prefix, is_head_office, is_active FROM branches WHERE business_id = ? ORDER BY is_head_office DESC, code ASC')
-        .all(user.businessId),
-      db
-        .prepare('SELECT COUNT(*) AS cnt FROM notifications WHERE business_id = ? AND is_read = 0')
-        .get<{ cnt: number }>(user.businessId),
-    ]);
-    business = bizRow ?? null;
-    branches = brRows;
-    unreadNotifications = Number(unreadRow?.cnt || 0);
   }
 
   const res = NextResponse.json(

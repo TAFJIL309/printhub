@@ -28,6 +28,7 @@
       "main.js",
       "preload.js",
       "setup.html",
+      "splash.html",
       "config.json",
       "build/icon.png"
     ],

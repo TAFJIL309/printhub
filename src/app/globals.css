@@ -50,66 +50,7 @@
   --card-shadow-hover: 0 3px 10px rgba(0, 0, 0, 0.36);
 }
 
-/* Switchable Accent Skins (restrained print-ink tones) */
-:root[data-accent='cmyk'] {
-  --accent: #1D4ED8;
-  --accent-hover: #1E40AF;
-  --accent-soft: rgba(29, 78, 216, 0.08);
-  --accent-border: rgba(29, 78, 216, 0.24);
-  --accent-glow: rgba(29, 78, 216, 0.14);
-  --accent-ring: rgba(29, 78, 216, 0.22);
-}
-.dark[data-accent='cmyk'] {
-  --accent: #3B82F6;
-  --accent-hover: #2563EB;
-  --accent-soft: rgba(59, 130, 246, 0.12);
-  --accent-border: rgba(59, 130, 246, 0.28);
-}
-
-:root[data-accent='ivory'] {
-  --accent: #0F766E;
-  --accent-hover: #115E59;
-  --accent-soft: rgba(15, 118, 110, 0.09);
-  --accent-border: rgba(15, 118, 110, 0.26);
-  --accent-glow: rgba(15, 118, 110, 0.14);
-  --accent-ring: rgba(15, 118, 110, 0.22);
-}
-
-:root[data-accent='emerald'] {
-  --accent: #047857;
-  --accent-hover: #065F46;
-  --accent-soft: rgba(4, 120, 87, 0.09);
-  --accent-border: rgba(4, 120, 87, 0.26);
-  --accent-glow: rgba(4, 120, 87, 0.14);
-  --accent-ring: rgba(4, 120, 87, 0.22);
-}
-
-:root[data-accent='violet'] {
-  --accent: #4F46E5;
-  --accent-hover: #4338CA;
-  --accent-soft: rgba(79, 70, 229, 0.09);
-  --accent-border: rgba(79, 70, 229, 0.26);
-  --accent-glow: rgba(79, 70, 229, 0.14);
-  --accent-ring: rgba(79, 70, 229, 0.22);
-}
-
-:root[data-accent='rose'] {
-  --accent: #BE185D;
-  --accent-hover: #9D174D;
-  --accent-soft: rgba(190, 24, 93, 0.09);
-  --accent-border: rgba(190, 24, 93, 0.26);
-  --accent-glow: rgba(190, 24, 93, 0.14);
-  --accent-ring: rgba(190, 24, 93, 0.22);
-}
-
-/* Crisp Flat Card Mode */
-:root[data-cards='flat'],
-.dark[data-cards='flat'] {
-  --card-shadow: none;
-  --card-shadow-hover: none;
-}
-
-/* Soft Light-Blue Sidebar Theme (crisp matte tint in light mode, muted steel-blue in dark mode) */
+/* Soft Light-Blue Sidebar (Day mode) & Dark Steel-Blue Sidebar (Dark mode) */
 .sidebar-light-blue {
   --surface-card: #E8F2FC;
   --surface-low: #F2F8FE;
@@ -131,18 +72,6 @@
   --ink-subtle: #6F88A6;
   background-color: #121923;
   color: #E6EEF8;
-}
-
-/* Graphite Dark Sidebar Option */
-.sidebar-studio-dark {
-  --surface-card: #13161B;
-  --surface-low: #181B21;
-  --surface-high: #232730;
-  --surface-border: #2C313A;
-  --ink: #F4F4F5;
-  --ink-muted: #A1A1AA;
-  --ink-subtle: #82828D;
-  color: #F4F4F5;
 }
 
 /* Fix native <select> dropdown options readability in Dark & Light modes */
@@ -253,30 +182,12 @@ svg.lucide {
   background-color: var(--accent);
 }
 
-/* Compact Density Mode for high-speed counter monitors */
-:root[data-density='compact'] .erp-main {
-  padding: 0.75rem 1rem 5.5rem 1rem;
-}
-@media (min-width: 1024px) {
-  :root[data-density='compact'] .erp-main {
-    padding: 1rem 1.25rem 1.75rem 1.25rem;
-  }
-}
-
-.glass-card {
-  background: var(--surface-card);
-  border: 1px solid var(--surface-border);
-  border-radius: 10px;
-  box-shadow: var(--card-shadow);
-}
-
-/* Subtle offset-press CMYK registration line (used sparingly as brand mark) */
+/* Day/Dark CMYK registration line (used sparingly as brand mark) */
 .cmyk-bar {
   height: 2px;
   background: linear-gradient(90deg, #0284C7 0% 25%, #BE185D 25% 50%, #CA8A04 50% 75%, #18181B 75% 100%);
 }
-.dark .cmyk-bar,
-.sidebar-studio-dark .cmyk-bar {
+.dark .cmyk-bar {
   background: linear-gradient(90deg, #38BDF8 0% 25%, #F472B6 25% 50%, #FACC15 50% 75%, #52525B 75% 100%);
 }
 .cmyk-bar-subtle {

@@ -13,11 +13,7 @@ export default function AnalyticsPage() {
   const charts = (data?.charts as Record<string, Array<Record<string, unknown>>>) || {};
   const kpis = (data?.kpis as Record<string, number>) || {};
 
-  const isDarkChart =
-    theme === 'dark' ||
-    (theme === 'system' &&
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const isDarkChart = theme === 'dark';
 
   const tooltipStyle = useMemo(
     () => ({

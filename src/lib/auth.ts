@@ -13,8 +13,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const PERSISTENT_SESSION_DAYS = 365;
 export const PERSISTENT_SESSION_MS = PERSISTENT_SESSION_DAYS * 24 * 60 * 60 * 1000;
 export const PERSISTENT_SESSION_MAX_AGE = PERSISTENT_SESSION_DAYS * 24 * 60 * 60;
-/** Renew DB expiry + cookie whenever less than 300 days remain. */
-export const SESSION_RENEW_THRESHOLD_MS = 300 * 24 * 60 * 60 * 1000;
+/** Renew DB expiry + cookie whenever less than 330 days remain. */
+export const SESSION_RENEW_THRESHOLD_MS = 330 * 24 * 60 * 60 * 1000;
 
 const globalForSecret = globalThis as typeof globalThis & { __phEphemeralSecret?: string };
 

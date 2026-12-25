@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, Menu, shell, ipcMain, dialog, session } = require('electron');
+const { app, BrowserWindow, Menu, shell, ipcMain, dialog, session, safeStorage } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -8,10 +8,14 @@ let mainWindow = null;
 let lastFailedUrl = '';
 let updateCheckInFlight = false;
 let promptedVersion = '';
+let isQuitting = false;
+let flushTimer = null;
 
 const DEFAULT_CONFIG_PATH = path.join(__dirname, 'config.json');
 const USER_CONFIG_PATH = () => path.join(app.getPath('userData'), 'config.json');
+const SESSION_BACKUP_PATH = () => path.join(app.getPath('userData'), 'ph-session-backup.json');
 const CURRENT_VERSION = app.getVersion();
+const AUTH_COOKIE_NAMES = new Set(['ph_session', 'ph_workspace']);
 
 function normalizeServerUrl(raw) {
   const input = String(raw || '').trim().replace(/\/+$/, '');
@@ -62,7 +66,10 @@ function saveConfiguredUrl(url) {
 function isSameOrigin(targetUrl, baseOrigin) {
   if (!baseOrigin) return false;
   try {
-    return new URL(targetUrl).origin === baseOrigin;
+    const parsed = new URL(targetUrl);
+    if (parsed.origin === baseOrigin) return true;
+    const h = parsed.hostname.toLowerCase();
+    return h === 'printhub-ashen.vercel.app' || h === 'printhub-tafjil.vercel.app';
   } catch {
     return false;
   }
@@ -108,6 +115,137 @@ async function flushCookiesSafe() {
   }
 }
 
+function scheduleFlushCookies() {
+  if (flushTimer) clearTimeout(flushTimer);
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushCookiesSafe();
+  }, 150);
+}
+
+function encodeSecretJson(obj) {
+  const raw = JSON.stringify(obj);
+  if (safeStorage && safeStorage.isEncryptionAvailable()) {
+    return JSON.stringify({ encrypted: true, data: safeStorage.encryptString(raw).toString('base64') });
+  }
+  return JSON.stringify({ encrypted: false, data: Buffer.from(raw, 'utf8').toString('base64') });
+}
+
+function decodeSecretJson(text) {
+  try {
+    const wrapper = JSON.parse(text);
+    if (!wrapper || !wrapper.data) return {};
+    const buf = Buffer.from(wrapper.data, 'base64');
+    const jsonStr = wrapper.encrypted && safeStorage && safeStorage.isEncryptionAvailable()
+      ? safeStorage.decryptString(buf)
+      : buf.toString('utf8');
+    return JSON.parse(jsonStr) || {};
+  } catch {
+    return {};
+  }
+}
+
+function readBackedUpCookies() {
+  try {
+    const fp = SESSION_BACKUP_PATH();
+    if (!fs.existsSync(fp)) return {};
+    return decodeSecretJson(fs.readFileSync(fp, 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function writeBackedUpCookies(map) {
+  try {
+    const fp = SESSION_BACKUP_PATH();
+    if (!map || Object.keys(map).length === 0) {
+      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+      return;
+    }
+    fs.mkdirSync(path.dirname(fp), { recursive: true });
+    fs.writeFileSync(fp, encodeSecretJson(map), 'utf8');
+  } catch {
+    // ignore disk errors
+  }
+}
+
+async function snapshotAuthCookies() {
+  const baseUrl = getConfiguredUrl();
+  if (!baseUrl) return;
+  try {
+    const list = await session.defaultSession.cookies.get({ url: baseUrl });
+    const phSession = list.find((c) => c.name === 'ph_session' && c.value);
+    if (!phSession) return;
+    const backup = readBackedUpCookies();
+    backup[baseUrl] = list
+      .filter((c) => AUTH_COOKIE_NAMES.has(c.name) && c.value)
+      .map((c) => ({
+        url: baseUrl,
+        name: c.name,
+        value: c.value,
+        path: c.path || '/',
+        httpOnly: Boolean(c.httpOnly),
+        secure: baseUrl.startsWith('https://'),
+        sameSite: c.sameSite || 'lax',
+        expirationDate: c.expirationDate || Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60,
+      }));
+    writeBackedUpCookies(backup);
+  } catch {
+    // ignore
+  }
+}
+
+async function restoreAuthCookiesIfMissing() {
+  const baseUrl = getConfiguredUrl();
+  if (!baseUrl) return;
+  try {
+    const current = await session.defaultSession.cookies.get({ url: baseUrl, name: 'ph_session' });
+    if (current.length > 0 && current[0].value) return;
+    const backup = readBackedUpCookies();
+    const savedList = Array.isArray(backup[baseUrl]) ? backup[baseUrl] : [];
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const item of savedList) {
+      if (!item?.value) continue;
+      if (item.expirationDate && item.expirationDate <= nowSec) continue;
+      await session.defaultSession.cookies.set({
+        url: item.url || baseUrl,
+        name: item.name,
+        value: item.value,
+        path: item.path || '/',
+        httpOnly: Boolean(item.httpOnly),
+        secure: baseUrl.startsWith('https://'),
+        sameSite: item.sameSite || 'lax',
+        expirationDate: item.expirationDate,
+      });
+    }
+    if (savedList.length > 0) {
+      await flushCookiesSafe();
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function attachCookiePersistenceListener() {
+  session.defaultSession.cookies.on('changed', (_event, cookie, cause, removed) => {
+    if (!AUTH_COOKIE_NAMES.has(cookie.name)) return;
+    scheduleFlushCookies();
+    const baseUrl = getConfiguredUrl();
+    if (!baseUrl) return;
+    if (cookie.name === 'ph_session' && (removed || !cookie.value)) {
+      if (cause === 'explicit' || cause === 'expired-overwrite' || cause === 'expired') {
+        const backup = readBackedUpCookies();
+        delete backup[baseUrl];
+        writeBackedUpCookies(backup);
+      }
+      return;
+    }
+    if (cookie.value) {
+      snapshotAuthCookies();
+    }
+  });
+}
+
 async function checkForUpdates(manual = false) {
   if (updateCheckInFlight) return;
   const baseUrl = getConfiguredUrl();
@@ -147,7 +285,6 @@ async function checkForUpdates(manual = false) {
         shell.openExternal(downloadUrl);
       }
     } else if (manual && mainWindow) {
-      // Also reload fresh web assets from server on manual update check
       mainWindow.webContents.reloadIgnoringCache();
       dialog.showMessageBox(mainWindow, {
         type: 'info',
@@ -169,82 +306,30 @@ async function checkForUpdates(manual = false) {
   }
 }
 
-function loadAppOrSetup() {
+async function loadAppOrSetup() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const url = getConfiguredUrl();
   if (!url) {
     mainWindow.loadFile(path.join(__dirname, 'setup.html'));
     return;
   }
+  await restoreAuthCookiesIfMissing();
   mainWindow.loadURL(url);
 }
 
-function buildMenu() {
-  const template = [
-    {
-      label: 'PRINT HUB',
-      submenu: [
-        { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => mainWindow?.webContents.reload() },
-        { label: 'Force Refresh (Get Latest)', accelerator: 'CmdOrCtrl+Shift+R', click: () => mainWindow?.webContents.reloadIgnoringCache() },
-        {
-          label: 'Clear Stale Cache & Reload',
-          click: async () => {
-            try {
-              await session.defaultSession.clearCache();
-              await session.defaultSession.clearStorageData({ storages: ['cachestorage', 'serviceworkers'] });
-            } catch { /* ignore */ }
-            loadAppOrSetup();
-          },
-        },
-        { label: 'Check for Updates…', click: () => checkForUpdates(true) },
-        { type: 'separator' },
-        { label: 'Change Server URL…', accelerator: 'CmdOrCtrl+Shift+U', click: () => mainWindow?.loadFile(path.join(__dirname, 'setup.html')) },
-        {
-          label: 'Open in Browser',
-          click: () => {
-            const url = getConfiguredUrl();
-            if (url) shell.openExternal(url);
-          },
-        },
-        { type: 'separator' },
-        { label: 'Quit', accelerator: 'CmdOrCtrl+Q', click: () => app.quit() },
-      ],
-    },
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
-        { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectAll' },
-      ],
-    },
-    {
-      label: 'View',
-      submenu: [
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
-        { type: 'separator' },
-        { role: 'togglefullscreen' },
-      ],
-    },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
-}
-
 function createWindow() {
+  // Remove browser-style top Menu Bar so the window behaves cleanly like a standalone desktop app
+  Menu.setApplicationMenu(null);
+
   mainWindow = new BrowserWindow({
     width: 1360,
     height: 840,
     minWidth: 1024,
     minHeight: 680,
     show: false,
+    autoHideMenuBar: true,
     title: 'PRINT HUB – Smart ERP Pro',
-    backgroundColor: '#0F172A',
+    backgroundColor: '#F4F3EF',
     icon: path.join(__dirname, 'build', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -254,16 +339,66 @@ function createWindow() {
     },
   });
 
+  mainWindow.setMenuBarVisibility(false);
+
+  // Show branded desktop splash immediately on launch while connecting cleanly
+  mainWindow.loadFile(path.join(__dirname, 'splash.html'));
+
   mainWindow.once('ready-to-show', () => {
     mainWindow.maximize();
     mainWindow.show();
-    // Silent auto-update check shortly after launch
+    loadAppOrSetup();
     setTimeout(() => checkForUpdates(false), 5000);
+  });
+
+  // Clean right-click desktop menu (copy/paste/print/refresh without browser clutter)
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    const template = [];
+    if (params.isEditable) {
+      template.push(
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' }
+      );
+    } else if (params.selectionText) {
+      template.push({ role: 'copy' });
+    }
+    if (template.length > 0) template.push({ type: 'separator' });
+    template.push(
+      { label: 'Print Page', click: () => mainWindow?.webContents.print() },
+      { label: 'Refresh', click: () => mainWindow?.webContents.reload() },
+      { label: 'Check for Updates', click: () => checkForUpdates(true) }
+    );
+    Menu.buildFromTemplate(template).popup({ window: mainWindow || undefined });
+  });
+
+  // Desktop keyboard shortcuts (since top browser menu is hidden)
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const ctrlOrCmd = input.control || input.meta;
+    if (ctrlOrCmd && input.shift && input.key.toLowerCase() === 'r') {
+      event.preventDefault();
+      mainWindow?.webContents.reloadIgnoringCache();
+    } else if ((ctrlOrCmd && input.key.toLowerCase() === 'r') || input.key === 'F5') {
+      event.preventDefault();
+      mainWindow?.webContents.reload();
+    } else if (ctrlOrCmd && input.shift && input.key.toLowerCase() === 'u') {
+      event.preventDefault();
+      mainWindow?.loadFile(path.join(__dirname, 'setup.html'));
+    } else if (input.key === 'F11') {
+      event.preventDefault();
+      if (mainWindow) mainWindow.setFullScreen(!mainWindow.isFullScreen());
+    }
   });
 
   // Persist login cookies immediately after every page load
   mainWindow.webContents.on('did-finish-load', () => {
     flushCookiesSafe();
+    snapshotAuthCookies();
   });
 
   function attachNavPolicy(contents) {
@@ -292,6 +427,7 @@ function createWindow() {
     });
 
     contents.on('did-create-window', (childWin) => {
+      childWin.setMenuBarVisibility(false);
       attachNavPolicy(childWin.webContents);
     });
 
@@ -313,24 +449,13 @@ function createWindow() {
     if (!isMainFrame || errorCode === -3) return;
     if (validatedURL && !validatedURL.startsWith('file://')) {
       lastFailedUrl = validatedURL;
-      dialog.showMessageBox(mainWindow, {
-        type: 'warning',
-        title: 'PRINT HUB ERP — No Internet',
-        message: 'Live server se connect nahi ho paya. Internet check karke Retry dabayein.',
-        buttons: ['Retry', 'Close'],
-        defaultId: 0,
-      }).then((res) => {
-        if (res.response === 0) loadAppOrSetup();
-      }).catch(() => undefined);
+      mainWindow?.loadFile(path.join(__dirname, 'splash.html'), { query: { offline: '1' } });
     }
   });
 
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
-
-  buildMenu();
-  loadAppOrSetup();
 }
 
 ipcMain.handle('ph:get-url', () => getConfiguredUrl());
@@ -341,17 +466,25 @@ ipcMain.handle('ph:save-url', (_event, url) => {
   }
   return result;
 });
-ipcMain.handle('ph:retry', () => {
+ipcMain.handle('ph:retry', async () => {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const target = lastFailedUrl || getConfiguredUrl();
-  if (target) mainWindow.loadURL(target);
-  else mainWindow.loadFile(path.join(__dirname, 'setup.html'));
+  if (target) {
+    await restoreAuthCookiesIfMissing();
+    mainWindow.loadURL(target);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, 'setup.html'));
+  }
 });
-ipcMain.handle('ph:open-pos', () => {
+ipcMain.handle('ph:open-pos', async () => {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const appOrigin = getConfiguredUrl();
-  if (appOrigin) mainWindow.loadURL(`${appOrigin}/pos`);
-  else mainWindow.loadFile(path.join(__dirname, 'setup.html'));
+  if (appOrigin) {
+    await restoreAuthCookiesIfMissing();
+    mainWindow.loadURL(`${appOrigin}/pos`);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, 'setup.html'));
+  }
 });
 ipcMain.handle('ph:open-setup', () => {
   mainWindow?.loadFile(path.join(__dirname, 'setup.html'));
@@ -368,13 +501,18 @@ if (!gotLock) {
     mainWindow.focus();
   });
 
-  app.on('before-quit', () => {
-    flushCookiesSafe();
+  app.on('before-quit', (event) => {
+    if (isQuitting) return;
+    event.preventDefault();
+    isQuitting = true;
+    Promise.allSettled([snapshotAuthCookies(), flushCookiesSafe()]).finally(() => {
+      app.exit(0);
+    });
   });
 
   app.whenReady().then(() => {
+    attachCookiePersistenceListener();
     createWindow();
-    // Periodically check for desktop updates every 30 minutes
     setInterval(() => checkForUpdates(false), 30 * 60 * 1000);
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();

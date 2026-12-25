@@ -8,6 +8,7 @@
     "cleartext": false,
     "allowNavigation": [
       "printhub-ashen.vercel.app",
+      "printhub-tafjil.vercel.app",
       "*.supabase.co",
       "google.com",
       "*.google.com",

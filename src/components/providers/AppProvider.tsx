@@ -3,11 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { Language } from '@/lib/i18n';
 
-export type ThemeMode = 'light' | 'dark' | 'system';
-export type AccentMode = 'cmyk' | 'ivory' | 'emerald' | 'violet' | 'rose';
-export type DensityMode = 'comfortable' | 'compact';
-export type CardStyleMode = 'elevated' | 'flat';
-export type SidebarStyleMode = 'match' | 'dark';
+export type ThemeMode = 'light' | 'dark';
 
 export interface AuthUser {
   id: string;
@@ -52,6 +48,41 @@ export interface ToastMessage {
   tone?: 'success' | 'error' | 'info' | 'warning';
 }
 
+interface CachedSessionSnapshot {
+  user: AuthUser;
+  business: BusinessInfo | null;
+  branches: BranchInfo[];
+  workspaceMode: 'demo' | 'production';
+}
+
+const CACHED_SESSION_KEY = 'ph_last_profile';
+
+function readCachedProfile(): CachedSessionSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(CACHED_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedSessionSnapshot;
+    if (!parsed?.user?.id || !parsed?.user?.email) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedProfile(snapshot: CachedSessionSnapshot | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (!snapshot) {
+      window.localStorage.removeItem(CACHED_SESSION_KEY);
+    } else {
+      window.localStorage.setItem(CACHED_SESSION_KEY, JSON.stringify(snapshot));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 interface AppContextValue {
   user: AuthUser | null;
   business: BusinessInfo | null;
@@ -66,16 +97,8 @@ interface AppContextValue {
   setLanguage: (l: Language) => void;
   theme: ThemeMode;
   setTheme: (t: ThemeMode) => void;
-  accent: AccentMode;
-  setAccent: (a: AccentMode) => void;
-  density: DensityMode;
-  setDensity: (d: DensityMode) => void;
-  cardStyle: CardStyleMode;
-  setCardStyle: (c: CardStyleMode) => void;
-  sidebarStyle: SidebarStyleMode;
-  setSidebarStyle: (s: SidebarStyleMode) => void;
-  resetAppearance: () => void;
   refreshSession: () => Promise<boolean>;
+  clearCachedSession: () => void;
   toast: (t: Omit<ToastMessage, 'id'>) => void;
   hasPerm: (perm: string) => boolean;
 }
@@ -93,10 +116,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [loadingAuth, setLoadingAuth] = useState(true);
   const [language, setLanguageState] = useState<Language>('en');
   const [theme, setThemeState] = useState<ThemeMode>('light');
-  const [accent, setAccentState] = useState<AccentMode>('cmyk');
-  const [density, setDensityState] = useState<DensityMode>('comfortable');
-  const [cardStyle, setCardStyleState] = useState<CardStyleMode>('elevated');
-  const [sidebarStyle, setSidebarStyleState] = useState<SidebarStyleMode>('match');
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const toast = useCallback((msg: Omit<ToastMessage, 'id'>) => {
@@ -109,92 +128,108 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const applyTheme = useCallback((mode: ThemeMode) => {
     if (typeof window === 'undefined') return;
-    const isDark =
-      mode === 'dark' ||
-      (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    const isDark = mode === 'dark';
     document.documentElement.classList.toggle('dark', isDark);
     document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
   }, []);
 
   const setTheme = useCallback(
     (mode: ThemeMode) => {
-      setThemeState(mode);
-      if (typeof window !== 'undefined') window.localStorage.setItem('ph_theme', mode);
-      applyTheme(mode);
+      const normalized: ThemeMode = mode === 'dark' ? 'dark' : 'light';
+      setThemeState(normalized);
+      if (typeof window !== 'undefined') window.localStorage.setItem('ph_theme', normalized);
+      applyTheme(normalized);
     },
     [applyTheme]
   );
-
-  const setAccent = useCallback((mode: AccentMode) => {
-    setAccentState(mode);
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem('ph_accent', mode);
-      document.documentElement.setAttribute('data-accent', mode);
-    }
-  }, []);
-
-  const setDensity = useCallback((mode: DensityMode) => {
-    setDensityState(mode);
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem('ph_density', mode);
-      document.documentElement.setAttribute('data-density', mode);
-    }
-  }, []);
-
-  const setCardStyle = useCallback((mode: CardStyleMode) => {
-    setCardStyleState(mode);
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem('ph_cards', mode);
-      document.documentElement.setAttribute('data-cards', mode);
-    }
-  }, []);
-
-  const setSidebarStyle = useCallback((mode: SidebarStyleMode) => {
-    setSidebarStyleState(mode);
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem('ph_sidebar_style', mode);
-      document.documentElement.setAttribute('data-sidebar', mode);
-    }
-  }, []);
-
-  const resetAppearance = useCallback(() => {
-    setTheme('light');
-    setAccent('cmyk');
-    setDensity('comfortable');
-    setCardStyle('elevated');
-    setSidebarStyle('match');
-  }, [setTheme, setAccent, setDensity, setCardStyle, setSidebarStyle]);
 
   const setLanguage = useCallback((lang: Language) => {
     setLanguageState(lang);
     if (typeof window !== 'undefined') window.localStorage.setItem('ph_lang', lang);
   }, []);
 
+  const clearCachedSession = useCallback(() => {
+    writeCachedProfile(null);
+    setUser(null);
+  }, []);
+
   const refreshSession = useCallback(async (): Promise<boolean> => {
+    const retryDelaysMs = [0, 700, 1600];
     try {
-      const res = await fetch('/api/auth/me', { cache: 'no-store' });
-      // Keep current logged-in state intact on transient server errors (503/5xx)
-      if (!res.ok) return false;
-      const data = await res.json();
-      setBackendStatus(data.backend || {});
-      if (data.authenticated) {
-        setUser(data.user);
-        setBusiness(data.business);
-        setBranches(data.branches || []);
-        setWorkspaceMode(data.workspaceMode || 'production');
-        setUnreadNotifications(Number(data.unreadNotifications || 0));
-        setSelectedBranchId((prev) =>
-          prev && (data.branches || []).some((b: BranchInfo) => b.id === prev)
-            ? prev
-            : ''
-        );
-        return true;
-      } else if (!data.transientError) {
-        setUser(null);
-        return false;
+      for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+        if (retryDelaysMs[attempt] > 0) {
+          await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+        }
+        try {
+          const res = await fetch('/api/auth/me', { cache: 'no-store' });
+          if (!res.ok) {
+            // Transient 5xx / cold DB wakeup: retry before falling back
+            if (attempt < retryDelaysMs.length - 1) continue;
+            const cached = readCachedProfile();
+            if (cached) {
+              setUser((prev) => prev ?? cached.user);
+              setBusiness((prev) => prev ?? cached.business);
+              setBranches((prev) => (prev.length > 0 ? prev : cached.branches));
+              setWorkspaceMode(cached.workspaceMode || 'production');
+              return true;
+            }
+            return false;
+          }
+
+          const data = await res.json();
+          setBackendStatus(data.backend || {});
+
+          if (data.authenticated) {
+            setUser(data.user);
+            setBusiness(data.business);
+            setBranches(data.branches || []);
+            setWorkspaceMode(data.workspaceMode || 'production');
+            setUnreadNotifications(Number(data.unreadNotifications || 0));
+            setSelectedBranchId((prev) =>
+              prev && (data.branches || []).some((b: BranchInfo) => b.id === prev)
+                ? prev
+                : ''
+            );
+            writeCachedProfile({
+              user: data.user,
+              business: data.business ?? null,
+              branches: data.branches || [],
+              workspaceMode: data.workspaceMode || 'production',
+            });
+            return true;
+          }
+
+          if (data.transientError) {
+            if (attempt < retryDelaysMs.length - 1) continue;
+            const cached = readCachedProfile();
+            if (cached) {
+              setUser((prev) => prev ?? cached.user);
+              setBusiness((prev) => prev ?? cached.business);
+              setBranches((prev) => (prev.length > 0 ? prev : cached.branches));
+              setWorkspaceMode(cached.workspaceMode || 'production');
+              return true;
+            }
+            return false;
+          }
+
+          // Server explicitly confirmed unauthenticated (cookie absent, expired, or logged out)
+          writeCachedProfile(null);
+          setUser(null);
+          return false;
+        } catch {
+          if (attempt < retryDelaysMs.length - 1) continue;
+          // Network offline / hiccup: never log out an existing user
+          const cached = readCachedProfile();
+          if (cached) {
+            setUser((prev) => prev ?? cached.user);
+            setBusiness((prev) => prev ?? cached.business);
+            setBranches((prev) => (prev.length > 0 ? prev : cached.branches));
+            setWorkspaceMode(cached.workspaceMode || 'production');
+            return true;
+          }
+          return false;
+        }
       }
-      return false;
-    } catch {
       return false;
     } finally {
       setLoadingAuth(false);
@@ -202,53 +237,59 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const savedTheme = (window.localStorage.getItem('ph_theme') as ThemeMode) || 'light';
-    const savedAccent = (window.localStorage.getItem('ph_accent') as AccentMode) || 'cmyk';
-    const savedDensity = (window.localStorage.getItem('ph_density') as DensityMode) || 'comfortable';
-    const savedCards = (window.localStorage.getItem('ph_cards') as CardStyleMode) || 'elevated';
-    const savedSidebar = (window.localStorage.getItem('ph_sidebar_style') as SidebarStyleMode) || 'match';
+    const rawTheme = window.localStorage.getItem('ph_theme');
+    const savedTheme: ThemeMode =
+      rawTheme === 'dark'
+        ? 'dark'
+        : rawTheme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches
+        ? 'dark'
+        : 'light';
+    if (rawTheme !== savedTheme) {
+      window.localStorage.setItem('ph_theme', savedTheme);
+    }
     const savedLang = (window.localStorage.getItem('ph_lang') as Language) || 'en';
     setThemeState(savedTheme);
-    setAccentState(savedAccent);
-    setDensityState(savedDensity);
-    setCardStyleState(savedCards);
-    setSidebarStyleState(savedSidebar);
     setLanguageState(savedLang);
     applyTheme(savedTheme);
-    document.documentElement.setAttribute('data-accent', savedAccent);
-    document.documentElement.setAttribute('data-density', savedDensity);
-    document.documentElement.setAttribute('data-cards', savedCards);
-    document.documentElement.setAttribute('data-sidebar', savedSidebar);
-    refreshSession();
 
-    // Let cleanup service worker clear any legacy offline caches, then unregister itself
+    // Clear old theme studio storage keys cleanly
+    ['ph_accent', 'ph_density', 'ph_cards', 'ph_sidebar_style'].forEach((k) => {
+      window.localStorage.removeItem(k);
+    });
+    ['data-accent', 'data-density', 'data-cards', 'data-sidebar'].forEach((attr) => {
+      document.documentElement.removeAttribute(attr);
+    });
+
+    // Fix finally timing: ensure loadingAuth resolves after refreshSession completes
+    refreshSession().finally(() => setLoadingAuth(false));
+
+    // Only clean up legacy service workers if any are already registered
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').then((reg) => {
-        reg.update().catch(() => undefined);
-      }).catch(() => undefined);
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => {
+          regs.forEach((reg) => reg.unregister().catch(() => undefined));
+        })
+        .catch(() => undefined);
     }
 
-    // Keep persistent session sliding-renewed on tab return
+    // Re-verify & sliding-renew session whenever tab/internet comes back
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         refreshSession();
       }
     };
+    const onOnline = () => {
+      refreshSession();
+    };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
 
     return () => {
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
     };
   }, [applyTheme, refreshSession]);
-
-  // Keep System Theme live-synced with OS light/dark changes
-  useEffect(() => {
-    if (theme !== 'system' || typeof window === 'undefined') return;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const handleChange = () => applyTheme('system');
-    mq.addEventListener('change', handleChange);
-    return () => mq.removeEventListener('change', handleChange);
-  }, [theme, applyTheme]);
 
   const hasPerm = useCallback(
     (perm: string) => Boolean(user?.isOwner || user?.permissions?.includes(perm)),
@@ -271,16 +312,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setLanguage,
         theme,
         setTheme,
-        accent,
-        setAccent,
-        density,
-        setDensity,
-        cardStyle,
-        setCardStyle,
-        sidebarStyle,
-        setSidebarStyle,
-        resetAppearance,
         refreshSession,
+        clearCachedSession,
         toast,
         hasPerm,
       }}

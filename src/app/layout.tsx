@@ -26,7 +26,7 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-const THEME_INIT_SCRIPT = `(function(){try{var r=document.documentElement;var t=localStorage.getItem('ph_theme')||'light';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);r.classList.toggle('dark',d);r.style.colorScheme=d?'dark':'light';var a=localStorage.getItem('ph_accent')||'cmyk';r.setAttribute('data-accent',a);var dn=localStorage.getItem('ph_density')||'comfortable';r.setAttribute('data-density',dn);var cs=localStorage.getItem('ph_cards')||'elevated';r.setAttribute('data-cards',cs);var sb=localStorage.getItem('ph_sidebar_style')||'match';r.setAttribute('data-sidebar',sb);}catch(e){}})();`;
+const THEME_INIT_SCRIPT = `(function(){try{var r=document.documentElement;var t=localStorage.getItem('ph_theme');if(t==='system'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';localStorage.setItem('ph_theme',t);}var d=t==='dark';r.classList.toggle('dark',d);r.style.colorScheme=d?'dark':'light';}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

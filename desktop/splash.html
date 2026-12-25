@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PRINT HUB – Smart ERP Pro</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #F4F3EF;
+      --card: #FFFFFF;
+      --border: #DDDAD2;
+      --ink: #18181B;
+      --muted: #52525B;
+      --accent: #1D4ED8;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --bg: #101215;
+        --card: #171A1F;
+        --border: #2C313A;
+        --ink: #F4F4F5;
+        --muted: #A1A1AA;
+        --accent: #3B82F6;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      user-select: none;
+    }
+    .box {
+      width: 100%;
+      max-width: 400px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px 26px;
+      text-align: center;
+    }
+    .cmyk {
+      display: flex;
+      height: 3px;
+      width: 96px;
+      margin: 0 auto 18px;
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .cmyk span { flex: 1; }
+    h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+    p { font-size: 13px; color: var(--muted); margin-top: 8px; line-height: 1.45; }
+    .spinner {
+      width: 24px;
+      height: 24px;
+      margin: 18px auto 0;
+      border-radius: 50%;
+      border: 2.5px solid var(--border);
+      border-top-color: var(--accent);
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .actions {
+      display: none;
+      margin-top: 20px;
+      gap: 8px;
+      flex-direction: column;
+    }
+    button {
+      height: 38px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--ink);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #FFFFFF;
+    }
+    .foot { margin-top: 18px; font-size: 11px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="cmyk">
+      <span style="background:#0284C7"></span>
+      <span style="background:#BE185D"></span>
+      <span style="background:#CA8A04"></span>
+      <span style="background:#18181B"></span>
+    </div>
+    <h1>PRINT HUB · Smart ERP</h1>
+    <p id="status">Workspace open ho raha hai...</p>
+    <div class="spinner" id="spinner"></div>
+    <div class="actions" id="actions">
+      <button type="button" class="primary" id="retryBtn">Retry Connection</button>
+      <button type="button" id="setupBtn">Change Server URL</button>
+    </div>
+    <div class="foot">Barhi, Jharkhand · OrinaTech</div>
+  </div>
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('offline') === '1') {
+      document.getElementById('status').textContent =
+        'Internet ya live server se connect nahi ho paya. Connection check karke Retry dabayein.';
+      document.getElementById('spinner').style.display = 'none';
+      document.getElementById('actions').style.display = 'flex';
+    }
+    document.getElementById('retryBtn').addEventListener('click', () => {
+      window.printHubDesktop.retryConnection();
+    });
+    document.getElementById('setupBtn').addEventListener('click', () => {
+      window.printHubDesktop.openUrlSetup();
+    });
+  </script>
+</body>
+</html>
