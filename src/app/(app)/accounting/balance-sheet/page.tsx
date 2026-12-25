@@ -2,12 +2,43 @@
 
 import React, { useEffect, useState } from 'react';
 import { formatINR } from '@/lib/format';
-import { Badge, Card, PageHeader } from '@/components/ui/primitives';
+import { Badge, Button, Card, PageHeader } from '@/components/ui/primitives';
 
 export default function BalanceSheetPage() {
   const [bs, setBs] = useState<Record<string, unknown> | null>(null);
-  useEffect(() => { fetch('/api/accounting').then((r) => r.json()).then((d) => setBs(d.balanceSheet || null)); }, []);
-  if (!bs) return <div className="py-12 text-center text-sm text-ink-subtle">Loading Balance Sheet...</div>;
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const loadBalanceSheet = () => {
+    setLoading(true);
+    setLoadError('');
+    fetch('/api/accounting', { cache: 'no-store' })
+      .then(async (r) => {
+        const d = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!r.ok || !d?.balanceSheet) {
+          throw new Error(String(d?.error || 'Unable to load Balance Sheet'));
+        }
+        setBs(d.balanceSheet as Record<string, unknown>);
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : 'Unable to load Balance Sheet');
+      })
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadBalanceSheet();
+  }, []);
+
+  if (loading && !bs) return <div className="py-12 text-center text-sm text-ink-subtle">Loading Balance Sheet...</div>;
+  if (loadError || !bs) {
+    return (
+      <div className="py-12 text-center space-y-3">
+        <p className="text-sm font-medium text-danger">{loadError || 'Unable to load Balance Sheet'}</p>
+        <Button variant="secondary" size="sm" onClick={loadBalanceSheet}>Retry</Button>
+      </div>
+    );
+  }
   const assets = (bs.assets as Array<Record<string, unknown>>) || [];
   const liabilities = (bs.liabilities as Array<Record<string, unknown>>) || [];
 

@@ -4,12 +4,13 @@ import { requireAuth, requirePermission } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { toPaise } from '@/lib/format';
 import { logAudit } from '@/lib/db/transactions';
-import { getErrorMessage } from '@/lib/http';
+import { getErrorMessage, isUuid } from '@/lib/http';
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
   const { id } = await context.params;
+  if (!isUuid(id)) return NextResponse.json({ error: 'Product not found' }, { status: 404 });
   const db = getAsyncDb(auth.user.workspaceMode);
 
   const product = await db
@@ -44,6 +45,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   const auth = await requirePermission('manage_inventory');
   if (auth.error) return auth.error;
   const { id } = await context.params;
+  if (!isUuid(id)) return NextResponse.json({ error: 'Product not found' }, { status: 404 });
   const body = (await req.json()) as Record<string, unknown>;
   const db = getAsyncDb(auth.user.workspaceMode);
 
@@ -177,6 +179,7 @@ export async function DELETE(_req: Request, context: { params: Promise<{ id: str
   if (auth.error) return auth.error;
   try {
     const { id } = await context.params;
+    if (!isUuid(id)) return NextResponse.json({ error: 'Product not found' }, { status: 404 });
     const db = getAsyncDb(auth.user.workspaceMode);
     const existing = await db
       .prepare('SELECT id, name, sku FROM products WHERE id = ? AND business_id = ? LIMIT 1')

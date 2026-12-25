@@ -6,7 +6,7 @@ import { supplierSchema } from '@/lib/validation';
 import { toPaise } from '@/lib/format';
 import { logAudit } from '@/lib/db/transactions';
 import { nextTableCode } from '@/lib/db/sequences';
-import { getErrorMessage } from '@/lib/http';
+import { getErrorMessage, isUuid } from '@/lib/http';
 
 export async function GET(req: Request) {
   const auth = await requireAuth();
@@ -15,6 +15,7 @@ export async function GET(req: Request) {
   const id = new URL(req.url).searchParams.get('id');
 
   if (id) {
+    if (!isUuid(id)) return NextResponse.json({ error: 'Supplier not found' }, { status: 404 });
     const supplier = await db.prepare('SELECT * FROM suppliers WHERE id = ? AND business_id = ?').get(id, auth.user.businessId);
     if (!supplier) return NextResponse.json({ error: 'Supplier not found' }, { status: 404 });
     const [ledger, purchases] = await Promise.all([
@@ -79,6 +80,7 @@ export async function PATCH(req: Request) {
     const body = (await req.json()) as Record<string, unknown>;
     const id = String(body.id || '');
     if (!id) return NextResponse.json({ error: 'Supplier ID required' }, { status: 400 });
+    if (!isUuid(id)) return NextResponse.json({ error: 'Supplier not found' }, { status: 404 });
     const db = getAsyncDb(auth.user.workspaceMode);
     const old = await db
       .prepare('SELECT * FROM suppliers WHERE id = ? AND business_id = ? AND deleted_at IS NULL LIMIT 1')
@@ -114,6 +116,7 @@ export async function DELETE(req: Request) {
   try {
     const id = new URL(req.url).searchParams.get('id');
     if (!id) return NextResponse.json({ error: 'Supplier ID required' }, { status: 400 });
+    if (!isUuid(id)) return NextResponse.json({ error: 'Supplier not found' }, { status: 404 });
     const db = getAsyncDb(auth.user.workspaceMode);
     const sup = await db
       .prepare('SELECT id, name FROM suppliers WHERE id = ? AND business_id = ? LIMIT 1')

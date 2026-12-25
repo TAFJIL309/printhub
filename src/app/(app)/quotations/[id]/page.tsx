@@ -360,11 +360,23 @@ export default function QuotationPrintPage() {
                 {String(quote.terms || '1. Valid for 15 days from quotation date.\n2. 50% advance required before printing.\n3. Final bill may vary if dimensions or material change.')}
               </p>
             </div>
-            <div className="flex flex-col justify-end sm:items-end pt-8">
-              <div className="border-t border-slate-900 w-44 text-center pt-1.5 font-bold text-slate-900">
+            <div className="flex flex-col justify-end sm:items-end pt-2">
+              <div className="relative h-[56px] w-48 flex items-center justify-center">
+                <img
+                  src="/images/printhub-stamp.png"
+                  alt="PRINT HUB Stamp"
+                  className="h-[52px] w-[52px] object-contain opacity-90 -rotate-6 select-none pointer-events-none shrink-0"
+                />
+                <img
+                  src={String(biz?.signature_url || '/images/authorized-signature.png')}
+                  alt="Authorized Signature"
+                  className="h-[44px] w-auto max-w-[140px] object-contain relative z-10 -ml-3 select-none pointer-events-none"
+                />
+              </div>
+              <div className="border-t border-slate-900 w-48 text-center pt-1.5 font-bold text-slate-900">
                 For {shopName}
               </div>
-              <div className="text-[10px] text-slate-500 w-44 text-center">Authorized Signatory</div>
+              <div className="text-[10px] text-slate-500 w-48 text-center">Authorized Signatory</div>
             </div>
           </div>
 

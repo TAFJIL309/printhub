@@ -14,13 +14,43 @@ export default function CustomerProfilePage() {
   const params = useParams<{ id: string }>();
   const { business, toast } = useApp();
   const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [sharing, setSharing] = useState(false);
 
-  useEffect(() => {
-    fetch(`/api/customers/${params.id}`).then((r) => r.json()).then(setData);
-  }, [params.id]);
+  const loadCustomer = () => {
+    setLoading(true);
+    setLoadError('');
+    fetch(`/api/customers/${encodeURIComponent(params.id)}`, { cache: 'no-store' })
+      .then(async (r) => {
+        const d = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!r.ok || !d?.customer) {
+          throw new Error(String(d?.error || 'Customer not found'));
+        }
+        setData(d);
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : 'Unable to load customer ledger');
+      })
+      .finally(() => setLoading(false));
+  };
 
-  if (!data?.customer) return <div className="py-12 text-center text-sm text-ink-subtle">Loading customer ledger...</div>;
+  useEffect(() => {
+    loadCustomer();
+  }, [params.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (loading && !data?.customer) return <div className="py-12 text-center text-sm text-ink-subtle">Loading customer ledger...</div>;
+  if (loadError || !data?.customer) {
+    return (
+      <div className="py-12 text-center space-y-3">
+        <p className="text-sm font-medium text-danger">{loadError || 'Customer not found'}</p>
+        <div className="flex items-center justify-center gap-2">
+          <Button variant="secondary" size="sm" onClick={loadCustomer}>Retry</Button>
+          <Link href="/customers"><Button variant="ghost" size="sm"><ArrowLeft className="h-4 w-4" /> Customers</Button></Link>
+        </div>
+      </div>
+    );
+  }
   const c = data.customer as Record<string, unknown>;
   const ledger = (data.ledger as Array<Record<string, unknown>>) || [];
   const invoices = (data.invoices as Array<Record<string, unknown>>) || [];

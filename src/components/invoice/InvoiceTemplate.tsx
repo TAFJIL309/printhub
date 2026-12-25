@@ -538,12 +538,24 @@ export function InvoiceTemplate({
             {preferences?.showSignature !== false && (
               <div className="flex justify-end pt-3">
                 <div
-                  className="min-w-[200px] text-center rounded-xl px-5 pt-7 pb-2.5"
+                  className="min-w-[230px] text-center rounded-xl px-5 pt-2.5 pb-2.5"
                   style={{
                     backgroundColor: '#FFFFFF',
                     border: '1px dashed #D6CCB2',
                   }}
                 >
+                  <div className="relative h-[58px] flex items-center justify-center overflow-visible">
+                    <img
+                      src="/images/printhub-stamp.png"
+                      alt="PRINT HUB Stamp"
+                      className="h-[54px] w-[54px] object-contain opacity-90 -rotate-6 select-none pointer-events-none shrink-0"
+                    />
+                    <img
+                      src={String(business?.signature_url || '/images/authorized-signature.png')}
+                      alt="Authorized Signature"
+                      className="h-[46px] w-auto max-w-[160px] object-contain relative z-10 -ml-3 select-none pointer-events-none"
+                    />
+                  </div>
                   <div
                     className="pt-1 text-[10.5px] font-bold"
                     style={{ borderTop: '1px solid #475569', color: '#0F172A' }}

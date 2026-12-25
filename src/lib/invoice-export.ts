@@ -15,6 +15,30 @@ export interface InvoiceExportData {
   preferences?: Record<string, unknown>;
 }
 
+async function loadImageAssetForExport(src: string): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  try {
+    if (typeof window === 'undefined') return null;
+    const res = await fetch(src, { cache: 'force-cache' });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const dataUrl = await new Promise<string | null>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    });
+    if (!dataUrl) return null;
+    return await new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve({ dataUrl, width: img.naturalWidth || 1, height: img.naturalHeight || 1 });
+      img.onerror = () => resolve(null);
+      img.src = dataUrl;
+    });
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Generates an ultra-crisp vector PDF invoice (black PRINT HUB text on white page,
  * guaranteed legible on every device, viewer & printer).
@@ -187,10 +211,27 @@ export async function buildInvoicePdfBlob(data: InvoiceExportData, designLabel =
     } catch { /* ignore QR failure */ }
   }
 
-  // Signature & footer
+  // Signature, Stamp & footer
   doc.setTextColor(100, 116, 139);
   doc.setFontSize(8.5);
-  doc.text(`Terms: ${String(preferences?.terms || 'Goods/prints once prepared as per approved design cannot be returned.').replace(/\n/g, ' ')}`, 36, 780, { maxWidth: 360 });
+  doc.text(`Terms: ${String(preferences?.terms || 'Goods/prints once prepared as per approved design cannot be returned.').replace(/\n/g, ' ')}`, 36, 780, { maxWidth: 340 });
+  if (preferences?.showSignature !== false) {
+    const [stampAsset, sigAsset] = await Promise.all([
+      loadImageAssetForExport('/images/printhub-stamp.png'),
+      loadImageAssetForExport(String(business?.signature_url || '/images/authorized-signature.png')),
+    ]);
+    if (stampAsset) {
+      doc.addImage(stampAsset.dataUrl, 'PNG', pageW - 190, 718, 52, 52);
+    }
+    if (sigAsset) {
+      const sigH = 38;
+      const sigW = Math.min(125, Math.round(sigH * (sigAsset.width / Math.max(1, sigAsset.height))));
+      doc.addImage(sigAsset.dataUrl, 'PNG', pageW - 36 - sigW, 732, sigW, sigH);
+    }
+  }
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineWidth(0.7);
+  doc.line(pageW - 195, 773, pageW - 36, 773);
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'bold');
   doc.text(`Authorized Signatory · ${BRAND.name}`, pageW - 36, 785, { align: 'right' });
@@ -390,6 +431,44 @@ export async function downloadInvoicePhotoPng(data: InvoiceExportData, designLab
       ctx.fillStyle = '#475569';
       ctx.fillText(String(upi.upi_id), 200, y + 80);
     } catch { /* ignore */ }
+  }
+
+  // Stamp & Signature above footer (right side)
+  if (preferences?.showSignature !== false) {
+    const [stampAsset, sigAsset] = await Promise.all([
+      loadImageAssetForExport('/images/printhub-stamp.png'),
+      loadImageAssetForExport(String(business?.signature_url || '/images/authorized-signature.png')),
+    ]);
+    const drawFromData = (dataUrl: string) =>
+      new Promise<HTMLImageElement>((res, rej) => {
+        const im = new Image();
+        im.onload = () => res(im);
+        im.onerror = rej;
+        im.src = dataUrl;
+      });
+    try {
+      if (stampAsset) {
+        const stampImg = await drawFromData(stampAsset.dataUrl);
+        ctx.drawImage(stampImg, W - 340, baseH - 185, 86, 86);
+      }
+      if (sigAsset) {
+        const sigImg = await drawFromData(sigAsset.dataUrl);
+        const sigH = 68;
+        const sigW = Math.min(210, Math.round(sigH * (sigAsset.width / Math.max(1, sigAsset.height))));
+        ctx.drawImage(sigImg, W - 56 - sigW, baseH - 168, sigW, sigH);
+      }
+    } catch { /* ignore */ }
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(W - 310, baseH - 94);
+    ctx.lineTo(W - 56, baseH - 94);
+    ctx.stroke();
+    ctx.fillStyle = '#0F172A';
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('Authorized Signatory', W - 56, baseH - 72);
+    ctx.textAlign = 'left';
   }
 
   // Footer

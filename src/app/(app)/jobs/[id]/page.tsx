@@ -17,22 +17,53 @@ export default function JobCardPage() {
   const { toast } = useApp();
   const jobCardRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [sharing, setSharing] = useState(false);
   const [rawMats, setRawMats] = useState<Array<Record<string, unknown>>>([]);
   const [rmId, setRmId] = useState('');
   const [qtyUsed, setQtyUsed] = useState(48);
   const [wastageQty, setWastageQty] = useState(2);
 
-  const load = () => fetch(`/api/orders/${params.id}`).then((r) => r.json()).then(setData);
+  const load = () => {
+    setLoading(true);
+    setLoadError('');
+    return fetch(`/api/orders/${encodeURIComponent(params.id)}`, { cache: 'no-store' })
+      .then(async (r) => {
+        const d = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!r.ok || !d?.order) {
+          throw new Error(String(d?.error || 'Job card not found'));
+        }
+        setData(d);
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : 'Unable to load job card');
+      })
+      .finally(() => setLoading(false));
+  };
   useEffect(() => {
     load();
-    fetch('/api/raw-materials').then((r) => r.json()).then((d) => {
-      setRawMats(d.rawMaterials || []);
-      if (d.rawMaterials?.[0]) setRmId(String(d.rawMaterials[0].id));
-    });
+    fetch('/api/raw-materials')
+      .then((r) => (r.ok ? r.json() : { rawMaterials: [] }))
+      .then((d) => {
+        setRawMats(d.rawMaterials || []);
+        if (d.rawMaterials?.[0]) setRmId(String(d.rawMaterials[0].id));
+      })
+      .catch(() => {});
   }, [params.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!data?.order) return <div className="py-12 text-center text-sm text-ink-subtle">Loading job card...</div>;
+  if (loading && !data?.order) return <div className="py-12 text-center text-sm text-ink-subtle">Loading job card...</div>;
+  if (loadError || !data?.order) {
+    return (
+      <div className="py-12 text-center space-y-3">
+        <p className="text-sm font-medium text-danger">{loadError || 'Job card not found'}</p>
+        <div className="flex items-center justify-center gap-2">
+          <Button variant="secondary" size="sm" onClick={load}>Retry</Button>
+          <Link href="/orders"><Button variant="ghost" size="sm"><ArrowLeft className="h-4 w-4" /> Print Orders</Button></Link>
+        </div>
+      </div>
+    );
+  }
   const o = data.order as Record<string, unknown>;
   const consumptions = (data.consumptions as Array<Record<string, unknown>>) || [];
 

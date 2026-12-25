@@ -14,6 +14,8 @@ export default function ProductDetailPage() {
   const params = useParams<{ id: string }>();
   const { toast, hasPerm } = useApp();
   const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -68,13 +70,23 @@ export default function ProductDetailPage() {
     });
   };
 
-  const load = () =>
-    fetch(`/api/products/${params.id}`, { cache: 'no-store' })
-      .then((r) => r.json())
-      .then((d) => {
+  const load = () => {
+    setLoading(true);
+    setLoadError('');
+    return fetch(`/api/products/${encodeURIComponent(params.id)}`, { cache: 'no-store' })
+      .then(async (r) => {
+        const d = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!r.ok || !d?.product) {
+          throw new Error(String(d?.error || 'Product not found'));
+        }
         setData(d);
-        if (d?.product) hydrateForm(d);
-      });
+        hydrateForm(d);
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : 'Unable to load product');
+      })
+      .finally(() => setLoading(false));
+  };
 
   useEffect(() => { load(); }, [params.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -142,7 +154,18 @@ export default function ProductDetailPage() {
     }
   };
 
-  if (!data?.product) return <div className="py-12 text-center text-sm text-ink-subtle">Loading product...</div>;
+  if (loading && !data?.product) return <div className="py-12 text-center text-sm text-ink-subtle">Loading product...</div>;
+  if (loadError || !data?.product) {
+    return (
+      <div className="py-12 text-center space-y-3">
+        <p className="text-sm font-medium text-danger">{loadError || 'Product not found'}</p>
+        <div className="flex items-center justify-center gap-2">
+          <Button variant="secondary" size="sm" onClick={load}>Retry</Button>
+          <Link href="/products"><Button variant="ghost" size="sm"><ArrowLeft className="h-4 w-4" /> Products</Button></Link>
+        </div>
+      </div>
+    );
+  }
   const p = data.product as Record<string, unknown>;
   const branchStock = (data.branchStock as Array<Record<string, unknown>>) || [];
   const movements = (data.movements as Array<Record<string, unknown>>) || [];

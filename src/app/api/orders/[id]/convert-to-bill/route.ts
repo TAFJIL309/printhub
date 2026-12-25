@@ -5,7 +5,7 @@ import { getAsyncDb } from '@/lib/db/adapter';
 import { completeSaleAtomic, logAudit } from '@/lib/db/transactions';
 import { postJournalEntry } from '@/lib/db/accounting';
 import { toPaise } from '@/lib/format';
-import { getErrorMessage } from '@/lib/http';
+import { getErrorMessage, isUuid } from '@/lib/http';
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireAuth();
@@ -25,10 +25,11 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       }>;
     };
 
+    const cleanId = id.trim();
     const db = getAsyncDb(auth.user.workspaceMode);
     const order = await db
-      .prepare('SELECT * FROM print_orders WHERE (id = ? OR order_number = ?) AND business_id = ?')
-      .get<Record<string, unknown>>(id, id, auth.user.businessId);
+      .prepare(`SELECT * FROM print_orders WHERE ${isUuid(cleanId) ? 'id = ?' : 'order_number = ?'} AND business_id = ?`)
+      .get<Record<string, unknown>>(cleanId, auth.user.businessId);
     if (!order) return NextResponse.json({ error: 'Print order not found.' }, { status: 404 });
 
     if (order.sale_id) {

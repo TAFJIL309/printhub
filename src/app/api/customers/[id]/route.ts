@@ -1,11 +1,13 @@
 import { NextResponse } from 'next/server';
 import { requirePermission } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
+import { isUuid } from '@/lib/http';
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requirePermission('access_customer_data');
   if (auth.error) return auth.error;
   const { id } = await context.params;
+  if (!isUuid(id)) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
   const db = getAsyncDb(auth.user.workspaceMode);
 
   const customer = await db.prepare('SELECT * FROM customers WHERE id = ? AND business_id = ?').get(id, auth.user.businessId);

@@ -10,20 +10,52 @@ import { Badge, Button, Card, PageHeader } from '@/components/ui/primitives';
 export default function SupplierLedgerPage() {
   const params = useParams<{ id: string }>();
   const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [bills, setBills] = useState<Array<Record<string, unknown>>>([]);
   const [previewBill, setPreviewBill] = useState<{ url: string; invoiceNumber: string } | null>(null);
 
-  useEffect(() => {
+  const loadSupplier = () => {
+    setLoading(true);
+    setLoadError('');
     Promise.all([
-      fetch(`/api/suppliers?id=${params.id}`).then((r) => r.json()),
-      fetch(`/api/purchases?supplierId=${encodeURIComponent(params.id)}`).then((r) => r.json()),
-    ]).then(([supData, purData]) => {
-      setData(supData);
-      setBills(purData.purchases || []);
-    });
-  }, [params.id]);
+      fetch(`/api/suppliers?id=${encodeURIComponent(params.id)}`, { cache: 'no-store' }).then(async (r) => {
+        const d = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!r.ok || !d?.supplier) {
+          throw new Error(String(d?.error || 'Supplier not found'));
+        }
+        return d;
+      }),
+      fetch(`/api/purchases?supplierId=${encodeURIComponent(params.id)}`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : { purchases: [] }))
+        .catch(() => ({ purchases: [] })),
+    ])
+      .then(([supData, purData]) => {
+        setData(supData);
+        setBills(purData.purchases || []);
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : 'Unable to load supplier ledger');
+      })
+      .finally(() => setLoading(false));
+  };
 
-  if (!data?.supplier) return <div className="py-12 text-center text-sm text-ink-subtle">Loading supplier ledger...</div>;
+  useEffect(() => {
+    loadSupplier();
+  }, [params.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (loading && !data?.supplier) return <div className="py-12 text-center text-sm text-ink-subtle">Loading supplier ledger...</div>;
+  if (loadError || !data?.supplier) {
+    return (
+      <div className="py-12 text-center space-y-3">
+        <p className="text-sm font-medium text-danger">{loadError || 'Supplier not found'}</p>
+        <div className="flex items-center justify-center gap-2">
+          <Button variant="secondary" size="sm" onClick={loadSupplier}>Retry</Button>
+          <Link href="/suppliers"><Button variant="ghost" size="sm"><ArrowLeft className="h-4 w-4" /> Suppliers</Button></Link>
+        </div>
+      </div>
+    );
+  }
   const s = data.supplier as Record<string, unknown>;
   const ledger = (data.ledger as Array<Record<string, unknown>>) || [];
   const isPdfUrl = (url: string) => /\.pdf(\?|$)/i.test(url);

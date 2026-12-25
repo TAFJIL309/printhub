@@ -3,12 +3,13 @@ import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { logAudit } from '@/lib/db/transactions';
-import { getErrorMessage } from '@/lib/http';
+import { getErrorMessage, isUuid } from '@/lib/http';
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   const auth = await requireAuth();
   if (auth.error) return auth.error;
   const { id } = await context.params;
+  const cleanId = id.trim();
   const db = getAsyncDb(auth.user.workspaceMode);
 
   const order = await db
@@ -23,9 +24,9 @@ export async function GET(_req: Request, context: { params: Promise<{ id: string
        LEFT JOIN employees op ON op.id = po.assigned_operator_id
        LEFT JOIN machines m ON m.id = po.machine_id
        LEFT JOIN production_jobs pj ON pj.print_order_id = po.id
-       WHERE (po.id = ? OR po.order_number = ?) AND po.business_id = ?`
+       WHERE ${isUuid(cleanId) ? 'po.id = ?' : 'po.order_number = ?'} AND po.business_id = ?`
     )
-    .get<Record<string, unknown>>(id, id, auth.user.businessId);
+    .get<Record<string, unknown>>(cleanId, auth.user.businessId);
   if (!order) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
 
   const [consumptions, files] = await Promise.all([
@@ -45,6 +46,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   const auth = await requireAuth();
   if (auth.error) return auth.error;
   const { id } = await context.params;
+  if (!isUuid(id)) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
   const body = (await req.json()) as {
     status?: string;
     customerApproved?: boolean;
@@ -68,6 +70,7 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
         await db.prepare('UPDATE print_orders SET customer_approved = ? WHERE id = ?').run(body.customerApproved ? 1 : 0, id);
       }
       if (body.consumeMaterialId && body.qtyUsed && body.qtyUsed > 0) {
+        if (!isUuid(body.consumeMaterialId)) throw new Error('Raw material not found');
         const rm = await db
           .prepare('SELECT * FROM raw_materials WHERE id = ? AND business_id = ?')
           .get<Record<string, unknown>>(body.consumeMaterialId, auth.user.businessId);

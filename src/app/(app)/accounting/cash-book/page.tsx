@@ -2,11 +2,43 @@
 
 import React, { useEffect, useState } from 'react';
 import { formatDateTimeIST, formatINR } from '@/lib/format';
-import { Card, PageHeader } from '@/components/ui/primitives';
+import { Button, Card, PageHeader } from '@/components/ui/primitives';
 
 export default function CashBookPage() {
   const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
-  useEffect(() => { fetch('/api/accounting').then((r) => r.json()).then((d) => setRows(d.cashBook || [])); }, []);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const loadCashBook = () => {
+    setLoading(true);
+    setLoadError('');
+    fetch('/api/accounting', { cache: 'no-store' })
+      .then(async (r) => {
+        const d = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!r.ok) {
+          throw new Error(String(d?.error || 'Unable to load Cash Book'));
+        }
+        setRows(Array.isArray(d.cashBook) ? (d.cashBook as Array<Record<string, unknown>>) : []);
+      })
+      .catch((err) => {
+        setLoadError(err instanceof Error ? err.message : 'Unable to load Cash Book');
+      })
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadCashBook();
+  }, []);
+
+  if (loading && rows.length === 0) return <div className="py-12 text-center text-sm text-ink-subtle">Loading Cash Book...</div>;
+  if (loadError) {
+    return (
+      <div className="py-12 text-center space-y-3">
+        <p className="text-sm font-medium text-danger">{loadError}</p>
+        <Button variant="secondary" size="sm" onClick={loadCashBook}>Retry</Button>
+      </div>
+    );
+  }
   return (
     <div className="space-y-4">
       <PageHeader title="Cash Book (Account 1000)" subtitle="Complete inflow & outflow ledger of physical cash in hand" />

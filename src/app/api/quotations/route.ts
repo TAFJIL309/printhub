@@ -6,7 +6,7 @@ import { quotationSchema } from '@/lib/validation';
 import { completeSaleAtomic } from '@/lib/db/transactions';
 import { nextTableCode } from '@/lib/db/sequences';
 import { toPaise } from '@/lib/format';
-import { getErrorMessage } from '@/lib/http';
+import { getErrorMessage, isUuid } from '@/lib/http';
 
 export async function GET(req: Request) {
   const auth = await requireAuth();
@@ -16,6 +16,7 @@ export async function GET(req: Request) {
   const id = url.searchParams.get('id');
 
   if (id) {
+    if (!isUuid(id)) return NextResponse.json({ error: 'Quotation not found' }, { status: 404 });
     const q = await db
       .prepare(
         `SELECT q.*, c.name AS customer_name, c.mobile AS customer_mobile, c.address AS customer_address, c.gstin AS customer_gstin, b.name AS branch_name
@@ -55,6 +56,7 @@ export async function POST(req: Request) {
     const db = getAsyncDb(auth.user.workspaceMode);
 
     if (body.action === 'convert' && body.quotationId) {
+      if (!isUuid(String(body.quotationId))) return NextResponse.json({ error: 'Quotation not found' }, { status: 404 });
       const q = await db
         .prepare('SELECT * FROM quotations WHERE id = ? AND business_id = ?')
         .get<Record<string, unknown>>(body.quotationId, auth.user.businessId);
@@ -153,6 +155,7 @@ export async function PATCH(req: Request) {
     const body = (await req.json()) as Record<string, unknown>;
     const id = String(body.id || '');
     if (!id) return NextResponse.json({ error: 'Quotation ID required' }, { status: 400 });
+    if (!isUuid(id)) return NextResponse.json({ error: 'Quotation not found' }, { status: 404 });
     const db = getAsyncDb(auth.user.workspaceMode);
     const old = await db
       .prepare('SELECT * FROM quotations WHERE id = ? AND business_id = ? LIMIT 1')
@@ -183,6 +186,7 @@ export async function DELETE(req: Request) {
   try {
     const id = new URL(req.url).searchParams.get('id');
     if (!id) return NextResponse.json({ error: 'Quotation ID required' }, { status: 400 });
+    if (!isUuid(id)) return NextResponse.json({ error: 'Quotation not found' }, { status: 404 });
     const db = getAsyncDb(auth.user.workspaceMode);
     const existing = await db
       .prepare('SELECT id FROM quotations WHERE id = ? AND business_id = ? LIMIT 1')
