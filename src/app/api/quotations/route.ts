@@ -4,6 +4,7 @@ import { requireAuth } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { quotationSchema } from '@/lib/validation';
 import { completeSaleAtomic } from '@/lib/db/transactions';
+import { nextTableCode } from '@/lib/db/sequences';
 import { toPaise } from '@/lib/format';
 import { getErrorMessage } from '@/lib/http';
 
@@ -100,8 +101,14 @@ export async function POST(req: Request) {
     const parsed = quotationSchema.safeParse(body);
     if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid quotation' }, { status: 400 });
     const d = parsed.data;
-    const count = Number((await db.prepare('SELECT COUNT(*) AS c FROM quotations WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
-    const quoteNumber = `QT-${String(count + 1).padStart(4, '0')}`;
+    const quoteNumber = await nextTableCode(db, {
+      table: 'quotations',
+      column: 'quote_number',
+      businessId: auth.user.businessId,
+      prefix: 'QT-',
+      startAt: 1,
+      pad: 4,
+    });
     const qId = crypto.randomUUID();
     let subtotalPaise = 0;
     let taxPaise = 0;

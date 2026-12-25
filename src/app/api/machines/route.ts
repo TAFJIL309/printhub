@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { requireAuth, requirePermission } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
+import { nextTableCode } from '@/lib/db/sequences';
 import { toPaise, todayISOIST } from '@/lib/format';
 
 export async function GET() {
@@ -49,13 +50,20 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, id }, { status: 201 });
   }
 
-  const count = Number((await db.prepare('SELECT COUNT(*) AS c FROM machines WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
+  const machineCode = await nextTableCode(db, {
+    table: 'machines',
+    column: 'machine_code',
+    businessId: auth.user.businessId,
+    prefix: 'MCH-',
+    startAt: 1,
+    pad: 2,
+  });
   const id = crypto.randomUUID();
   await db
     .prepare(
       `INSERT INTO machines (id, business_id, branch_id, machine_code, name, category, purchase_date, purchase_cost_paise, warranty_until, next_maintenance_date, status)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(id, auth.user.businessId, String(body.branchId || auth.user.defaultBranchId), `MCH-${String(count + 1).padStart(2, '0')}`, String(body.name), String(body.category || 'flex_printer'), body.purchaseDate ? String(body.purchaseDate) : null, toPaise(Number(body.purchaseCostRupees || 0)), body.warrantyUntil ? String(body.warrantyUntil) : null, body.nextMaintenanceDate ? String(body.nextMaintenanceDate) : null, String(body.status || 'active'));
+    .run(id, auth.user.businessId, String(body.branchId || auth.user.defaultBranchId), machineCode, String(body.name), String(body.category || 'flex_printer'), body.purchaseDate ? String(body.purchaseDate) : null, toPaise(Number(body.purchaseCostRupees || 0)), body.warrantyUntil ? String(body.warrantyUntil) : null, body.nextMaintenanceDate ? String(body.nextMaintenanceDate) : null, String(body.status || 'active'));
   return NextResponse.json({ ok: true, id }, { status: 201 });
 }

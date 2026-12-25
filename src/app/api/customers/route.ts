@@ -5,6 +5,7 @@ import { getAsyncDb } from '@/lib/db/adapter';
 import { customerSchema } from '@/lib/validation';
 import { toPaise } from '@/lib/format';
 import { logAudit } from '@/lib/db/transactions';
+import { nextTableCode } from '@/lib/db/sequences';
 import { getErrorMessage } from '@/lib/http';
 
 export async function GET(req: Request) {
@@ -59,8 +60,14 @@ export async function POST(req: Request) {
     }
     const d = parsed.data;
     const db = getAsyncDb(auth.user.workspaceMode);
-    const count = Number((await db.prepare('SELECT COUNT(*) AS c FROM customers WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
-    const code = `CUST-${String(count).padStart(3, '0')}`;
+    const code = await nextTableCode(db, {
+      table: 'customers',
+      column: 'customer_code',
+      businessId: auth.user.businessId,
+      prefix: 'CUST-',
+      startAt: 1,
+      pad: 4,
+    });
     const id = crypto.randomUUID();
     const openPaise = toPaise(d.openingBalanceRupees);
 

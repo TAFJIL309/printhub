@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { requireAuth, requirePermission } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { postJournalEntry } from '@/lib/db/accounting';
+import { nextTableCode } from '@/lib/db/sequences';
 import { toPaise, todayISOIST } from '@/lib/format';
 
 export async function GET(req: Request) {
@@ -94,7 +95,14 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, id, netPaidPaise: net }, { status: 201 });
   }
 
-  const count = Number((await db.prepare('SELECT COUNT(*) AS c FROM employees WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
+  const empCode = await nextTableCode(db, {
+    table: 'employees',
+    column: 'employee_code',
+    businessId: auth.user.businessId,
+    prefix: 'EMP-',
+    startAt: 1,
+    pad: 3,
+  });
   const id = crypto.randomUUID();
   const monthly = toPaise(Number(body.monthlySalaryRupees || 0));
   await db
@@ -102,7 +110,7 @@ export async function POST(req: Request) {
       `INSERT INTO employees (id, business_id, branch_id, employee_code, name, mobile, address, designation, department, salary_type, monthly_salary_paise, daily_salary_paise, commission_rate)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run(id, auth.user.businessId, String(body.branchId || auth.user.defaultBranchId), `EMP-${String(count + 1).padStart(3, '0')}`, String(body.name), String(body.mobile || ''), String(body.address || ''), String(body.designation || 'Staff'), String(body.department || 'Operations'), String(body.salaryType || 'monthly'), monthly, toPaise(Number(body.dailySalaryRupees || Math.round(Number(body.monthlySalaryRupees || 0) / 26))), Number(body.commissionRate || 0));
+    .run(id, auth.user.businessId, String(body.branchId || auth.user.defaultBranchId), empCode, String(body.name), String(body.mobile || ''), String(body.address || ''), String(body.designation || 'Staff'), String(body.department || 'Operations'), String(body.salaryType || 'monthly'), monthly, toPaise(Number(body.dailySalaryRupees || Math.round(Number(body.monthlySalaryRupees || 0) / 26))), Number(body.commissionRate || 0));
   return NextResponse.json({ ok: true, id }, { status: 201 });
 }
 

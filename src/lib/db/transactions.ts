@@ -5,6 +5,11 @@ import type { AsyncDb } from './adapter';
 import { parseJsonValue } from './postgres';
 import { getDbDir, type WorkspaceMode } from './index';
 import { postJournalEntry } from './accounting';
+import {
+  computeNextPrefixedNumber,
+  nextPrintOrderNumber,
+  nextSalesReturnPair,
+} from './sequences';
 import { toPaise, todayISOIST } from '../format';
 
 export async function logAudit(
@@ -38,13 +43,31 @@ export async function logAudit(
     );
 }
 
-async function nextBranchInvoiceNumber(db: AsyncDb, branchId: string): Promise<string> {
+async function nextBranchInvoiceNumber(
+  db: AsyncDb,
+  branchId: string,
+  businessId: string
+): Promise<string> {
   const row = await db
     .prepare('SELECT invoice_prefix, invoice_seq FROM branches WHERE id = ?')
     .get<{ invoice_prefix: string; invoice_seq: number }>(branchId);
   if (!row) throw new Error('Branch not found');
-  await db.prepare('UPDATE branches SET invoice_seq = invoice_seq + 1 WHERE id = ?').run(branchId);
-  return `${row.invoice_prefix}-${String(row.invoice_seq).padStart(4, '0')}`;
+  const prefix = `${row.invoice_prefix}-`;
+  const [saleRows, invRows] = await Promise.all([
+    db
+      .prepare('SELECT invoice_number FROM sales WHERE business_id = ? AND invoice_number LIKE ?')
+      .all<{ invoice_number: string }>(businessId, `${prefix}%`),
+    db
+      .prepare('SELECT invoice_number FROM invoices WHERE business_id = ? AND invoice_number LIKE ?')
+      .all<{ invoice_number: string }>(businessId, `${prefix}%`),
+  ]);
+  const candidate = computeNextPrefixedNumber(
+    [...saleRows.map((r) => r.invoice_number), ...invRows.map((r) => r.invoice_number)],
+    { prefix, startAt: Math.max(1, Number(row.invoice_seq || 1)), pad: 4 }
+  );
+  const usedSeq = Number(candidate.slice(prefix.length)) || Number(row.invoice_seq || 1);
+  await db.prepare('UPDATE branches SET invoice_seq = ? WHERE id = ?').run(usedSeq + 1, branchId);
+  return candidate;
 }
 
 export interface CompleteSalePayload {
@@ -123,7 +146,7 @@ export async function completeSaleAtomic(
       };
     }
 
-    const invoiceNumber = await nextBranchInvoiceNumber(db, payload.branchId);
+    const invoiceNumber = await nextBranchInvoiceNumber(db, payload.branchId, payload.businessId);
     const saleId = crypto.randomUUID();
 
     let subtotalPaise = 0;
@@ -405,12 +428,20 @@ export async function completeSaleAtomic(
       );
 
     const journalDebits: Array<{ accountCode: string; debitPaise: number; description?: string }> = [];
+    const existingSalePayRows = await db
+      .prepare('SELECT payment_number FROM payments WHERE business_id = ? AND payment_number LIKE ?')
+      .all<{ payment_number: string }>(payload.businessId, `PAY-${invoiceNumber}-%`);
+    const usedSalePays = existingSalePayRows.map((r) => r.payment_number);
     for (let idx = 0; idx < payload.payments.length; idx++) {
       const p = payload.payments[idx];
       if (p.method === 'credit' || p.amountRupees <= 0) continue;
       const amtPaise = toPaise(p.amountRupees);
       const payId = crypto.randomUUID();
-      const payNum = `PAY-${invoiceNumber}-${idx + 1}`;
+      const payNum = computeNextPrefixedNumber(usedSalePays, {
+        prefix: `PAY-${invoiceNumber}-`,
+        startAt: idx + 1,
+      });
+      usedSalePays.push(payNum);
       await db
         .prepare(
           `INSERT INTO payments (id, business_id, branch_id, payment_number, direction, party_type, party_id, method, bank_account_id, upi_account_id, amount_paise, reference_number, provider_status, payment_date, created_by)
@@ -501,10 +532,7 @@ export async function completeSaleAtomic(
 
     let printOrderNumber: string | null = null;
     if (payload.createPrintJob && hasServiceItem && firstServiceItem) {
-      const orderCount = Number(
-        (await db.prepare('SELECT COUNT(*) AS cnt FROM print_orders WHERE business_id = ?').get<{ cnt: number }>(payload.businessId))?.cnt || 0
-      );
-      printOrderNumber = `PO-${orderCount + 101}`;
+      printOrderNumber = await nextPrintOrderNumber(db, payload.businessId);
       const orderId = crypto.randomUUID();
       const dimStr =
         firstServiceItem.widthFt && firstServiceItem.heightFt
@@ -817,11 +845,7 @@ export async function processSalesReturnAtomic(
       .get<Record<string, unknown>>(params.saleId, params.businessId);
     if (!sale) throw new Error('Sale not found');
 
-    const retCount = Number(
-      (await db.prepare('SELECT COUNT(*) AS cnt FROM sales_returns WHERE business_id = ?').get<{ cnt: number }>(params.businessId))?.cnt || 0
-    );
-    const returnNumber = `RET-${String(retCount + 1).padStart(4, '0')}`;
-    const creditNoteNumber = `CN-${String(retCount + 1).padStart(4, '0')}`;
+    const { returnNumber, creditNoteNumber } = await nextSalesReturnPair(db, params.businessId);
     const returnId = crypto.randomUUID();
     let totalRefundPaise = 0;
     let totalCostRestored = 0;
@@ -996,21 +1020,10 @@ export async function recordPaymentWithAllocations(
     const existingPays = await db
       .prepare('SELECT payment_number FROM payments WHERE business_id = ? AND payment_number LIKE ?')
       .all<{ payment_number: string }>(params.businessId, `${prefix}-%`);
-    let maxSeq = 0;
-    const usedNums = new Set<string>();
-    const re = new RegExp(`^${prefix}-(\\d+)$`, 'i');
-    for (const r of existingPays) {
-      const pn = String(r.payment_number || '').trim();
-      usedNums.add(pn);
-      const m = re.exec(pn);
-      if (m) maxSeq = Math.max(maxSeq, Number(m[1]));
-    }
-    let nextSeq = maxSeq + 1;
-    let payNum = `${prefix}-${String(nextSeq).padStart(5, '0')}`;
-    while (usedNums.has(payNum)) {
-      nextSeq += 1;
-      payNum = `${prefix}-${String(nextSeq).padStart(5, '0')}`;
-    }
+    const payNum = computeNextPrefixedNumber(
+      existingPays.map((r) => r.payment_number),
+      { prefix: `${prefix}-`, startAt: 1, pad: 5 }
+    );
     const paymentId = crypto.randomUUID();
     const direction = params.partyType === 'customer' ? 'in' : 'out';
 

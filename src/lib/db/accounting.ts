@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AsyncDb } from './adapter';
+import { nextJournalEntryNumberSync, nextTableCode } from './sequences';
 
 export interface JournalLineInput {
   accountCode: string;
@@ -35,10 +36,14 @@ export async function postJournalEntry(
     throw new Error(`Unbalanced journal entry (${params.narration}): debit=${totalDr} credit=${totalCr}`);
   }
 
-  const seqRow = await db
-    .prepare('SELECT COUNT(*) AS cnt FROM journal_entries WHERE business_id = ?')
-    .get<{ cnt: number }>(params.businessId);
-  const entryNumber = `JE-${String(Number(seqRow?.cnt || 0) + 1).padStart(5, '0')}`;
+  const entryNumber = await nextTableCode(db, {
+    table: 'journal_entries',
+    column: 'entry_number',
+    businessId: params.businessId,
+    prefix: 'JE-',
+    startAt: 1,
+    pad: 5,
+  });
   const entryId = crypto.randomUUID();
 
   await db
@@ -116,10 +121,7 @@ export function postJournalEntrySync(
     throw new Error(`Unbalanced journal entry (${params.narration}): debit=${totalDr} credit=${totalCr}`);
   }
 
-  const seqRow = db
-    .prepare('SELECT COUNT(*) AS cnt FROM journal_entries WHERE business_id = ?')
-    .get(params.businessId) as { cnt: number } | undefined;
-  const entryNumber = `JE-${String(Number(seqRow?.cnt || 0) + 1).padStart(5, '0')}`;
+  const entryNumber = nextJournalEntryNumberSync(db, params.businessId);
   const entryId = crypto.randomUUID();
 
   db.prepare(

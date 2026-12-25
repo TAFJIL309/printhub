@@ -5,6 +5,11 @@ import { getAsyncDb } from '@/lib/db/adapter';
 import { printOrderSchema } from '@/lib/validation';
 import { toPaise } from '@/lib/format';
 import { logAudit } from '@/lib/db/transactions';
+import {
+  computeNextPrefixedNumber,
+  nextPrintOrderNumber,
+  nextTableCode,
+} from '@/lib/db/sequences';
 import { getErrorMessage } from '@/lib/http';
 
 export async function GET(req: Request) {
@@ -96,15 +101,14 @@ export async function POST(req: Request) {
         if (!customerName || customerName.length < 2) {
           throw new Error('Customer Name is required to create a new print order.');
         }
-        const existingCodes = await db
-          .prepare('SELECT customer_code FROM customers WHERE business_id = ?')
-          .all<{ customer_code: string }>(auth.user.businessId);
-        let maxCustSeq = 0;
-        for (const row of existingCodes) {
-          const m = /^CUST-(\d+)$/i.exec(String(row.customer_code || '').trim());
-          if (m) maxCustSeq = Math.max(maxCustSeq, Number(m[1]));
-        }
-        const custCode = `CUST-${String(maxCustSeq + 1).padStart(4, '0')}`;
+        const custCode = await nextTableCode(db, {
+          table: 'customers',
+          column: 'customer_code',
+          businessId: auth.user.businessId,
+          prefix: 'CUST-',
+          startAt: 1,
+          pad: 4,
+        });
         customerId = crypto.randomUUID();
         await db
           .prepare(
@@ -123,34 +127,7 @@ export async function POST(req: Request) {
         customerCreated = true;
       }
 
-      // Pick a strictly unused PO number across print_orders AND advance payments (even after deletions!)
-      const [existingOrders, existingAdvPayments] = await Promise.all([
-        db.prepare('SELECT order_number FROM print_orders WHERE business_id = ?').all<{ order_number: string }>(auth.user.businessId),
-        db
-          .prepare("SELECT payment_number FROM payments WHERE business_id = ? AND payment_number LIKE 'ADV-PO-%'")
-          .all<{ payment_number: string }>(auth.user.businessId),
-      ]);
-      const usedOrderNums = new Set<string>();
-      const usedPayNums = new Set<string>();
-      let maxPoSeq = 100;
-      for (const r of existingOrders) {
-        const num = String(r.order_number || '').trim();
-        usedOrderNums.add(num);
-        const m = /^PO-(\d+)$/i.exec(num);
-        if (m) maxPoSeq = Math.max(maxPoSeq, Number(m[1]));
-      }
-      for (const r of existingAdvPayments) {
-        const pn = String(r.payment_number || '').trim();
-        usedPayNums.add(pn);
-        const m = /^ADV-PO-(\d+)(?:-\d+)?$/i.exec(pn);
-        if (m) maxPoSeq = Math.max(maxPoSeq, Number(m[1]));
-      }
-      let nextPoSeq = maxPoSeq + 1;
-      let orderNumber = `PO-${nextPoSeq}`;
-      while (usedOrderNums.has(orderNumber) || usedPayNums.has(`ADV-${orderNumber}`)) {
-        nextPoSeq += 1;
-        orderNumber = `PO-${nextPoSeq}`;
-      }
+      const orderNumber = await nextPrintOrderNumber(db, auth.user.businessId);
       const orderId = crypto.randomUUID();
       const amtPaise = toPaise(d.orderAmountRupees);
       const splitPays = (d.advancePayments || []).filter((p) => Number(p.amountRupees) > 0);
@@ -173,49 +150,53 @@ export async function POST(req: Request) {
         .prepare('INSERT INTO production_jobs (id, business_id, print_order_id, job_card_number, stage, machine_id, qr_payload) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(crypto.randomUUID(), auth.user.businessId, orderId, jobCardNumber, 'new_order', d.machineId || null, `PRINTHUB:JOB:${orderNumber}`);
 
-      if (splitPays.length > 0) {
-        let idx = 1;
-        for (const sp of splitPays) {
-          const spPaise = toPaise(sp.amountRupees);
-          if (spPaise <= 0) continue;
-          let advPayNum = idx === 1 ? `ADV-${orderNumber}` : `ADV-${orderNumber}-${idx}`;
-          let bump = idx;
-          while (usedPayNums.has(advPayNum)) {
-            bump += 1;
-            advPayNum = `ADV-${orderNumber}-${bump}`;
+      if (splitPays.length > 0 || advPaise > 0) {
+        const existingAdvRows = await db
+          .prepare('SELECT payment_number FROM payments WHERE business_id = ? AND (payment_number = ? OR payment_number LIKE ?)')
+          .all<{ payment_number: string }>(auth.user.businessId, `ADV-${orderNumber}`, `ADV-${orderNumber}-%`);
+        const usedAdvList = existingAdvRows.map((r) => r.payment_number);
+        const usedAdvSet = new Set(usedAdvList.map((v) => v.toUpperCase()));
+
+        if (splitPays.length > 0) {
+          let idx = 1;
+          for (const sp of splitPays) {
+            const spPaise = toPaise(sp.amountRupees);
+            if (spPaise <= 0) continue;
+            const advPayNum =
+              idx === 1 && !usedAdvSet.has(`ADV-${orderNumber}`.toUpperCase())
+                ? `ADV-${orderNumber}`
+                : computeNextPrefixedNumber(usedAdvList, { prefix: `ADV-${orderNumber}-`, startAt: idx });
+            usedAdvList.push(advPayNum);
+            usedAdvSet.add(advPayNum.toUpperCase());
+            await db
+              .prepare(
+                `INSERT INTO payments (id, business_id, branch_id, payment_number, direction, party_type, party_id, method, amount_paise, notes, created_by)
+                 VALUES (?, ?, ?, ?, 'in', 'customer', ?, ?, ?, ?, ?)`
+              )
+              .run(
+                crypto.randomUUID(),
+                auth.user.businessId,
+                branchId,
+                advPayNum,
+                customerId,
+                sp.method,
+                spPaise,
+                `Split advance (${sp.method.toUpperCase()}) for ${orderNumber}`,
+                auth.user.userId
+              );
+            idx++;
           }
-          usedPayNums.add(advPayNum);
+        } else {
+          const advPayNum = !usedAdvSet.has(`ADV-${orderNumber}`.toUpperCase())
+            ? `ADV-${orderNumber}`
+            : computeNextPrefixedNumber(usedAdvList, { prefix: `ADV-${orderNumber}-`, startAt: 2 });
           await db
             .prepare(
               `INSERT INTO payments (id, business_id, branch_id, payment_number, direction, party_type, party_id, method, amount_paise, notes, created_by)
                VALUES (?, ?, ?, ?, 'in', 'customer', ?, ?, ?, ?, ?)`
             )
-            .run(
-              crypto.randomUUID(),
-              auth.user.businessId,
-              branchId,
-              advPayNum,
-              customerId,
-              sp.method,
-              spPaise,
-              `Split advance (${sp.method.toUpperCase()}) for ${orderNumber}`,
-              auth.user.userId
-            );
-          idx++;
+            .run(crypto.randomUUID(), auth.user.businessId, branchId, advPayNum, customerId, d.advanceMethod, advPaise, `Advance for ${orderNumber}`, auth.user.userId);
         }
-      } else if (advPaise > 0) {
-        let advPayNum = `ADV-${orderNumber}`;
-        let bump = 1;
-        while (usedPayNums.has(advPayNum)) {
-          bump += 1;
-          advPayNum = `ADV-${orderNumber}-${bump}`;
-        }
-        await db
-          .prepare(
-            `INSERT INTO payments (id, business_id, branch_id, payment_number, direction, party_type, party_id, method, amount_paise, notes, created_by)
-             VALUES (?, ?, ?, ?, 'in', 'customer', ?, ?, ?, ?, ?)`
-          )
-          .run(crypto.randomUUID(), auth.user.businessId, branchId, advPayNum, customerId, d.advanceMethod, advPaise, `Advance for ${orderNumber}`, auth.user.userId);
       }
 
       await logAudit(db, { businessId: auth.user.businessId, userId: auth.user.userId, userName: auth.user.name, action: 'CREATE_PRINT_ORDER', entityType: 'print_order', entityId: orderId, details: { orderNumber, serviceType: d.serviceType, amtPaise, customerCreated } });

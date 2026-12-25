@@ -4,6 +4,7 @@ import { requireAuth, requirePermission } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { purchaseSchema } from '@/lib/validation';
 import { receivePurchaseAtomic } from '@/lib/db/transactions';
+import { nextTableCode } from '@/lib/db/sequences';
 import { toPaise, todayISOIST } from '@/lib/format';
 import { getErrorMessage } from '@/lib/http';
 
@@ -62,9 +63,15 @@ export async function POST(req: Request) {
     const db = getAsyncDb(auth.user.workspaceMode);
 
     if (body.kind === 'po') {
-      const count = Number((await db.prepare('SELECT COUNT(*) AS c FROM purchase_orders WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
       const id = crypto.randomUUID();
-      const poNumber = `PO-${String(count + 1).padStart(4, '0')}`;
+      const poNumber = await nextTableCode(db, {
+        table: 'purchase_orders',
+        column: 'po_number',
+        businessId: auth.user.businessId,
+        prefix: 'PO-',
+        startAt: 1,
+        pad: 4,
+      });
       await db
         .prepare(
           `INSERT INTO purchase_orders (id, business_id, branch_id, supplier_id, po_number, order_date, expected_date, total_paise, status, notes, created_by)
@@ -75,14 +82,20 @@ export async function POST(req: Request) {
     }
 
     if (body.kind === 'return') {
-      const count = Number((await db.prepare('SELECT COUNT(*) AS c FROM purchase_returns WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
       const pur = await db
         .prepare('SELECT * FROM purchases WHERE id = ? AND business_id = ?')
         .get<Record<string, unknown>>(body.purchaseId, auth.user.businessId);
       if (!pur) return NextResponse.json({ error: 'Purchase not found' }, { status: 404 });
       const amtPaise = toPaise(Number(body.totalRupees || 0));
       const id = crypto.randomUUID();
-      const returnNumber = `PRET-${String(count + 1).padStart(4, '0')}`;
+      const returnNumber = await nextTableCode(db, {
+        table: 'purchase_returns',
+        column: 'return_number',
+        businessId: auth.user.businessId,
+        prefix: 'PRET-',
+        startAt: 1,
+        pad: 4,
+      });
       await db.transaction(async () => {
         await db
           .prepare(
@@ -133,14 +146,14 @@ export async function POST(req: Request) {
       if (foundSup) {
         resolvedSupplierId = foundSup.id;
       } else {
-        const existingSups = await db
-          .prepare('SELECT supplier_code FROM suppliers WHERE business_id = ?')
-          .all<{ supplier_code: string }>(auth.user.businessId);
-        let maxSupSeq = 0;
-        for (const r of existingSups) {
-          const m = /^SUP-(\d+)$/i.exec(String(r.supplier_code || '').trim());
-          if (m) maxSupSeq = Math.max(maxSupSeq, Number(m[1]));
-        }
+        const supCode = await nextTableCode(db, {
+          table: 'suppliers',
+          column: 'supplier_code',
+          businessId: auth.user.businessId,
+          prefix: 'SUP-',
+          startAt: 1,
+          pad: 3,
+        });
         resolvedSupplierId = crypto.randomUUID();
         await db
           .prepare(
@@ -150,8 +163,8 @@ export async function POST(req: Request) {
           .run(
             resolvedSupplierId,
             auth.user.businessId,
-            `SUP-${String(maxSupSeq + 1).padStart(3, '0')}`,
-            supName || `Supplier ${supMobile || maxSupSeq + 1}`,
+            supCode,
+            supName || `Supplier ${supMobile || supCode}`,
             supName || null,
             supMobile || null,
             supMobile || null,

@@ -253,3 +253,39 @@ test('PRINT HUB AI answers Hinglish queries & distinguishes actual vs forecast +
   const deniedProfit = await answerBusinessQuery(db, 'demo-biz-0001', 'Aaj ka profit kitna hai?', false);
   assert.match(deniedProfit.answer, /Access Restricted/);
 });
+
+test('Print order number sequence avoids collisions after order deletions', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+
+  // Delete an earlier print_order so COUNT(*)+101 would collide with an existing higher PO-*
+  const firstOrder = rawDb.prepare("SELECT id, order_number FROM print_orders WHERE business_id = 'demo-biz-0001' ORDER BY order_number ASC LIMIT 1").get();
+  if (firstOrder) {
+    rawDb.prepare('DELETE FROM print_orders WHERE id = ?').run(firstOrder.id);
+  }
+
+  const sale = await completeSaleAtomic(db, {
+    businessId: 'demo-biz-0001',
+    branchId: 'demo-br-barhi',
+    customerId: 'demo-c-1',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isGstInvoice: false,
+    taxInclusive: false,
+    overallDiscountRupees: 0,
+    overallDiscountPercent: 0,
+    deliveryChargeRupees: 0,
+    designChargeRupees: 0,
+    installationChargeRupees: 0,
+    additionalChargesRupees: 0,
+    applyRoundOff: true,
+    idempotencyKey: 'test-po-seq-after-delete-001',
+    createPrintJob: true,
+    items: [
+      { itemType: 'service', itemId: 'demo-srv-001', itemName: 'Vinyl Printing', widthFt: 4, heightFt: 5, areaSqFt: 20, qty: 1, unitPriceRupees: 35 },
+    ],
+    payments: [{ method: 'cash', amountRupees: 100 }],
+  });
+
+  assert.ok(sale.printOrderNumber && /^PO-\d+$/.test(sale.printOrderNumber));
+});

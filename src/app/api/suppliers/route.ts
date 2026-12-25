@@ -5,6 +5,7 @@ import { getAsyncDb } from '@/lib/db/adapter';
 import { supplierSchema } from '@/lib/validation';
 import { toPaise } from '@/lib/format';
 import { logAudit } from '@/lib/db/transactions';
+import { nextTableCode } from '@/lib/db/sequences';
 import { getErrorMessage } from '@/lib/http';
 
 export async function GET(req: Request) {
@@ -42,7 +43,14 @@ export async function POST(req: Request) {
     if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid supplier' }, { status: 400 });
     const d = parsed.data;
     const db = getAsyncDb(auth.user.workspaceMode);
-    const count = Number((await db.prepare('SELECT COUNT(*) AS c FROM suppliers WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
+    const supCode = await nextTableCode(db, {
+      table: 'suppliers',
+      column: 'supplier_code',
+      businessId: auth.user.businessId,
+      prefix: 'SUP-',
+      startAt: 1,
+      pad: 3,
+    });
     const id = crypto.randomUUID();
     const openPaise = toPaise(d.openingBalanceRupees);
     await db.transaction(async () => {
@@ -51,7 +59,7 @@ export async function POST(req: Request) {
           `INSERT INTO suppliers (id, business_id, supplier_code, name, company_name, mobile, whatsapp, email, address, gstin, bank_details, payment_terms, opening_balance_paise, outstanding_paise, notes)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(id, auth.user.businessId, `SUP-${String(count + 1).padStart(3, '0')}`, d.name, d.companyName || null, d.mobile || null, d.whatsapp || d.mobile || null, d.email || null, d.address || null, d.gstin || null, d.bankDetails || null, d.paymentTerms || null, openPaise, openPaise, d.notes || null);
+        .run(id, auth.user.businessId, supCode, d.name, d.companyName || null, d.mobile || null, d.whatsapp || d.mobile || null, d.email || null, d.address || null, d.gstin || null, d.bankDetails || null, d.paymentTerms || null, openPaise, openPaise, d.notes || null);
       if (openPaise !== 0) {
         await db
           .prepare("INSERT INTO supplier_ledger (id, business_id, supplier_id, entry_type, description, credit_paise, balance_after_paise, created_by) VALUES (?, ?, ?, 'opening', 'Opening Balance', ?, ?, ?)")

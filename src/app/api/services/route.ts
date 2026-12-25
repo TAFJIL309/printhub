@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { requireAuth, requirePermission } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { DEFAULT_PRINTING_SERVICES } from '@/lib/constants';
+import { nextTableCode } from '@/lib/db/sequences';
 import { serviceSchema } from '@/lib/validation';
 import { toPaise } from '@/lib/format';
 import { getErrorMessage } from '@/lib/http';
@@ -84,8 +85,16 @@ export async function POST(req: Request) {
     }
     const d = parsed.data;
     const id = crypto.randomUUID();
-    const count = Number((await db.prepare('SELECT COUNT(*) AS c FROM services WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
-    const code = d.code || `SRV-${String(count + 1).padStart(3, '0')}`;
+    const code =
+      d.code ||
+      (await nextTableCode(db, {
+        table: 'services',
+        column: 'code',
+        businessId: auth.user.businessId,
+        prefix: 'SRV-',
+        startAt: 1,
+        pad: 3,
+      }));
 
     await db.transaction(async () => {
       await db
@@ -205,8 +214,14 @@ export async function PATCH(req: Request) {
       // Create new master service/material rate when edited from Flex Calculator for a brand-new item
       if (!body.name?.trim()) throw new Error('Service name is required.');
       const sid = crypto.randomUUID();
-      const count = Number((await db.prepare('SELECT COUNT(*) AS c FROM services WHERE business_id = ?').get<{ c: number }>(auth.user.businessId))?.c || 0);
-      const code = `SRV-${String(count + 1).padStart(3, '0')}`;
+      const code = await nextTableCode(db, {
+        table: 'services',
+        column: 'code',
+        businessId: auth.user.businessId,
+        prefix: 'SRV-',
+        startAt: 1,
+        pad: 3,
+      });
       await db
         .prepare(
           `INSERT INTO services (
