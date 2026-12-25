@@ -13,6 +13,7 @@ const { getDb } = await import('../src/lib/db/index.ts');
 const { wrapSqliteAsAsync } = await import('../src/lib/db/adapter.ts');
 const { translateSqliteToPostgres } = await import('../src/lib/db/postgres.ts');
 const { completeSaleAtomic, receivePurchaseAtomic, processSalesReturnAtomic } = await import('../src/lib/db/transactions.ts');
+const { deleteCustomerSafe } = await import('../src/lib/db/customer-delete.ts');
 const { getBalanceSheet, getTrialBalance, getProfitAndLoss } = await import('../src/lib/db/accounting.ts');
 const { answerBusinessQuery } = await import('../src/lib/ai-engine.ts');
 
@@ -326,4 +327,117 @@ test('Nested db.transaction rolls back atomically on inner error and commits whe
 
   const countAfter = rawDb.prepare("SELECT COUNT(*) AS c FROM sales WHERE business_id = 'demo-biz-0001'").get().c;
   assert.equal(countAfter, countBefore, 'Outer transaction rollback must revert nested completeSaleAtomic too');
+});
+
+test('deleteCustomerSafe handles walkin guard, 409 refs, reassign to walkin, and Owner purge cleanly', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+
+  const walkin = rawDb.prepare("SELECT id FROM customers WHERE business_id = 'demo-biz-0001' AND is_walkin = 1 LIMIT 1").get();
+  const walkinRes = await deleteCustomerSafe(db, {
+    businessId: 'demo-biz-0001',
+    customerId: walkin.id,
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isOwner: true,
+    allowNonUuidId: true,
+  });
+  assert.equal(walkinRes.status, 400);
+
+  // Create customer A with a sale -> strict blocks (409), reassign shifts sale to walkin and deletes customer A
+  const custA = 'test-cust-reassign-01';
+  rawDb.prepare("INSERT INTO customers (id, business_id, customer_code, name, mobile, category) VALUES (?, 'demo-biz-0001', 'CUST-T1', 'Delete Test Reassign', '9999000011', 'retail')").run(custA);
+  const saleA = await completeSaleAtomic(db, {
+    businessId: 'demo-biz-0001',
+    branchId: 'demo-br-barhi',
+    customerId: custA,
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isGstInvoice: false,
+    taxInclusive: false,
+    overallDiscountRupees: 0,
+    overallDiscountPercent: 0,
+    deliveryChargeRupees: 0,
+    designChargeRupees: 0,
+    installationChargeRupees: 0,
+    additionalChargesRupees: 0,
+    applyRoundOff: true,
+    idempotencyKey: 'test-cust-del-reassign-sale',
+    createPrintJob: false,
+    items: [{ itemType: 'service', itemId: 'demo-srv-001', itemName: 'Flex Print', qty: 1, unitPriceRupees: 200 }],
+    payments: [{ method: 'cash', amountRupees: 200 }],
+  });
+
+  const strictRes = await deleteCustomerSafe(db, {
+    businessId: 'demo-biz-0001',
+    customerId: custA,
+    mode: 'strict',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isOwner: true,
+    allowNonUuidId: true,
+  });
+  assert.equal(strictRes.status, 409);
+
+  const nonOwnerPurge = await deleteCustomerSafe(db, {
+    businessId: 'demo-biz-0001',
+    customerId: custA,
+    mode: 'purge',
+    userId: 'demo-u-cashier',
+    userName: 'Aman Kumar',
+    isOwner: false,
+    allowNonUuidId: true,
+  });
+  assert.equal(nonOwnerPurge.status, 403);
+
+  const reassignRes = await deleteCustomerSafe(db, {
+    businessId: 'demo-biz-0001',
+    customerId: custA,
+    mode: 'reassign',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isOwner: true,
+    allowNonUuidId: true,
+  });
+  assert.equal(reassignRes.status, 200);
+  assert.equal(rawDb.prepare('SELECT id FROM customers WHERE id = ?').get(custA), undefined);
+  assert.equal(rawDb.prepare('SELECT customer_id FROM sales WHERE id = ?').get(saleA.saleId).customer_id, walkin.id);
+
+  // Create customer B with a sale + print order -> Owner purge deletes customer and linked sale/order
+  const custB = 'test-cust-purge-01';
+  rawDb.prepare("INSERT INTO customers (id, business_id, customer_code, name, mobile, category) VALUES (?, 'demo-biz-0001', 'CUST-T2', 'Delete Test Purge', '9999000022', 'retail')").run(custB);
+  const saleB = await completeSaleAtomic(db, {
+    businessId: 'demo-biz-0001',
+    branchId: 'demo-br-barhi',
+    customerId: custB,
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isGstInvoice: false,
+    taxInclusive: false,
+    overallDiscountRupees: 0,
+    overallDiscountPercent: 0,
+    deliveryChargeRupees: 0,
+    designChargeRupees: 0,
+    installationChargeRupees: 0,
+    additionalChargesRupees: 0,
+    applyRoundOff: true,
+    idempotencyKey: 'test-cust-del-purge-sale',
+    createPrintJob: true,
+    items: [{ itemType: 'service', itemId: 'demo-srv-001', itemName: 'Flex Print', qty: 1, unitPriceRupees: 300 }],
+    payments: [{ method: 'cash', amountRupees: 300 }],
+  });
+
+  const purgeRes = await deleteCustomerSafe(db, {
+    businessId: 'demo-biz-0001',
+    customerId: custB,
+    mode: 'purge',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isOwner: true,
+    allowNonUuidId: true,
+  });
+  assert.equal(purgeRes.status, 200);
+  assert.equal(rawDb.prepare('SELECT id FROM customers WHERE id = ?').get(custB), undefined);
+  assert.equal(rawDb.prepare('SELECT id FROM sales WHERE id = ?').get(saleB.saleId), undefined);
+  assert.equal(rawDb.prepare('SELECT COUNT(*) AS c FROM customer_ledger WHERE customer_id = ?').get(custB).c, 0);
 });

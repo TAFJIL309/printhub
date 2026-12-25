@@ -4,9 +4,9 @@ import { requirePermission } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { customerSchema } from '@/lib/validation';
 import { toPaise } from '@/lib/format';
-import { logAudit } from '@/lib/db/transactions';
+import { deleteCustomerSafe } from '@/lib/db/customer-delete';
 import { nextTableCode } from '@/lib/db/sequences';
-import { getErrorMessage } from '@/lib/http';
+import { getErrorMessage, isUuid } from '@/lib/http';
 
 export async function GET(req: Request) {
   const auth = await requirePermission('access_customer_data');
@@ -105,6 +105,7 @@ export async function PATCH(req: Request) {
     const body = (await req.json()) as Record<string, unknown>;
     const id = String(body.id || '');
     if (!id) return NextResponse.json({ error: 'Customer ID required' }, { status: 400 });
+    if (!isUuid(id)) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
     const db = getAsyncDb(auth.user.workspaceMode);
     const existing = await db
       .prepare('SELECT * FROM customers WHERE id = ? AND business_id = ? AND deleted_at IS NULL LIMIT 1')
@@ -141,57 +142,17 @@ export async function DELETE(req: Request) {
   const auth = await requirePermission('access_customer_data');
   if (auth.error) return auth.error;
   try {
-    const id = new URL(req.url).searchParams.get('id');
-    if (!id) return NextResponse.json({ error: 'Customer ID required' }, { status: 400 });
+    const url = new URL(req.url);
     const db = getAsyncDb(auth.user.workspaceMode);
-    const cust = await db
-      .prepare('SELECT id, is_walkin, name FROM customers WHERE id = ? AND business_id = ? LIMIT 1')
-      .get<{ id: string; is_walkin: number | boolean; name: string }>(id, auth.user.businessId);
-    if (!cust) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
-    if (Boolean(cust.is_walkin)) {
-      return NextResponse.json({ error: 'Default Walk-in Customer delete nahi kar sakte.' }, { status: 400 });
-    }
-
-    const [salesRef, ordersRef, quotesRef, returnsRef] = await Promise.all([
-      db.prepare('SELECT COUNT(*) AS c FROM sales WHERE business_id = ? AND customer_id = ?').get<{ c: number }>(auth.user.businessId, id),
-      db.prepare('SELECT COUNT(*) AS c FROM print_orders WHERE business_id = ? AND customer_id = ?').get<{ c: number }>(auth.user.businessId, id),
-      db.prepare('SELECT COUNT(*) AS c FROM quotations WHERE business_id = ? AND customer_id = ?').get<{ c: number }>(auth.user.businessId, id),
-      db.prepare('SELECT COUNT(*) AS c FROM sales_returns WHERE business_id = ? AND customer_id = ?').get<{ c: number }>(auth.user.businessId, id),
-    ]);
-    const salesCount = Number(salesRef?.c || 0);
-    const ordersCount = Number(ordersRef?.c || 0);
-    const quotesCount = Number(quotesRef?.c || 0);
-    const returnsCount = Number(returnsRef?.c || 0);
-    const totalRefs = salesCount + ordersCount + quotesCount + returnsCount;
-
-    if (totalRefs > 0) {
-      const parts: string[] = [];
-      if (salesCount > 0) parts.push(`${salesCount} bill`);
-      if (ordersCount > 0) parts.push(`${ordersCount} print order`);
-      if (quotesCount > 0) parts.push(`${quotesCount} quotation`);
-      if (returnsCount > 0) parts.push(`${returnsCount} return`);
-      return NextResponse.json(
-        {
-          error: `Is customer ke ${parts.join(', ')} hain, isliye delete nahi kar sakte.`,
-          refs: { sales: salesCount, printOrders: ordersCount, quotations: quotesCount, returns: returnsCount },
-        },
-        { status: 409 }
-      );
-    }
-
-    await db.transaction(async () => {
-      await db.prepare('DELETE FROM customers WHERE id = ? AND business_id = ?').run(id, auth.user.businessId);
-      await logAudit(db, {
-        businessId: auth.user.businessId,
-        userId: auth.user.userId,
-        userName: auth.user.name,
-        action: 'DELETE_CUSTOMER',
-        entityType: 'customer',
-        entityId: id,
-        details: { name: cust.name, mode: 'hard_delete' },
-      });
+    const result = await deleteCustomerSafe(db, {
+      businessId: auth.user.businessId,
+      customerId: url.searchParams.get('id') || '',
+      mode: url.searchParams.get('mode') || 'strict',
+      userId: auth.user.userId,
+      userName: auth.user.name,
+      isOwner: auth.user.isOwner,
     });
-    return NextResponse.json({ ok: true, mode: 'hard_delete' });
+    return NextResponse.json(result.body, { status: result.status });
   } catch (err) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
   }

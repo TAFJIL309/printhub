@@ -2,20 +2,30 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { MessageCircle, Wallet } from 'lucide-react';
+import { MessageCircle, Trash2, Wallet } from 'lucide-react';
 import { formatINR } from '@/lib/format';
 import { buildStatementPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
+import { DeleteCustomerModal } from '@/components/customers/DeleteCustomerModal';
 import { Button, Card, PageHeader } from '@/components/ui/primitives';
 
 export default function KhataPage() {
   const { business, toast } = useApp();
   const [customers, setCustomers] = useState<Array<Record<string, unknown>>>([]);
   const [sharingId, setSharingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Record<string, unknown> | null>(null);
+
+  const loadCustomers = () => {
+    fetch('/api/customers', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d) => {
+        setCustomers((d.customers || []).filter((c: Record<string, unknown>) => Number(c.outstanding_paise) > 0));
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
-    fetch('/api/customers').then((r) => r.json()).then((d) => {
-      setCustomers((d.customers || []).filter((c: Record<string, unknown>) => Number(c.outstanding_paise) > 0));
-    });
+    loadCustomers();
   }, []);
 
   const handleRemindPdf = async (c: Record<string, unknown>) => {
@@ -93,10 +103,21 @@ export default function KhataPage() {
               <Link href={`/payments/receive?customerId=${c.id}`} className="flex-1">
                 <Button size="sm" className="w-full">Collect</Button>
               </Link>
+              {!Boolean(c.is_walkin) && (
+                <Button variant="outline" size="icon" onClick={() => setDeleteTarget(c)} title="Delete Customer">
+                  <Trash2 className="h-3.5 w-3.5 text-danger" />
+                </Button>
+              )}
             </div>
           </Card>
         ))}
       </div>
+
+      <DeleteCustomerModal
+        customer={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={loadCustomers}
+      />
     </div>
   );
 }

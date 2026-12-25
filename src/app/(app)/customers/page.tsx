@@ -6,6 +6,7 @@ import { Eye, MessageCircle, Pencil, Plus, Search, Trash2, Wallet } from 'lucide
 import { formatINR } from '@/lib/format';
 import { buildStatementPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
+import { DeleteCustomerModal } from '@/components/customers/DeleteCustomerModal';
 import { Badge, Button, Card, Input, Label, Modal, NumericInput, PageHeader, Select } from '@/components/ui/primitives';
 
 export default function CustomersPage() {
@@ -60,16 +61,6 @@ export default function CustomersPage() {
     toast({ title: editingId ? 'Customer updated!' : 'Customer created!', tone: 'success' });
     setOpen(false);
     setEditingId(null);
-    load();
-  };
-
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-    const res = await fetch(`/api/customers?id=${encodeURIComponent(String(deleteTarget.id))}`, { method: 'DELETE' });
-    const d = await res.json();
-    if (!res.ok) return toast({ title: d.error, tone: 'error' });
-    toast({ title: 'Customer deleted!', tone: 'success' });
-    setDeleteTarget(null);
     load();
   };
 
@@ -205,8 +196,8 @@ export default function CustomersPage() {
                     <span className={`font-mono font-bold ${due > 0 ? 'text-danger' : 'text-emerald-green'}`}>{formatINR(due)}</span>
                   </div>
                   <div className="flex gap-1.5">
-                    <Button size="icon" variant="outline" onClick={() => openEdit(c)}><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button>
-                    {!isWalkin && <Button size="icon" variant="outline" onClick={() => setDeleteTarget(c)}><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>}
+                    <Button size="icon" variant="outline" onClick={() => openEdit(c)} title="Edit Customer"><Pencil className="h-3.5 w-3.5 text-electric-blue" /></Button>
+                    {!isWalkin && <Button size="icon" variant="outline" onClick={() => setDeleteTarget(c)} title="Delete Customer"><Trash2 className="h-3.5 w-3.5 text-danger" /></Button>}
                     <Link href={`/customers/${c.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /></Button></Link>
                   </div>
                 </div>
@@ -238,15 +229,11 @@ export default function CustomersPage() {
         </form>
       </Modal>
 
-      <Modal open={Boolean(deleteTarget)} onClose={() => setDeleteTarget(null)} title="Delete Customer?">
-        <div className="space-y-4">
-          <p className="text-sm text-ink-subtle"><strong>{String(deleteTarget?.name || '')}</strong> ko database se permanently delete karein? Agar iske koi purane bill/order/quotation hue to system safely delete block kar dega.</p>
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setDeleteTarget(null)}>Cancel</Button>
-            <Button variant="danger" onClick={handleDelete}>Yes, Delete</Button>
-          </div>
-        </div>
-      </Modal>
+      <DeleteCustomerModal
+        customer={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onDeleted={load}
+      />
     </div>
   );
 }

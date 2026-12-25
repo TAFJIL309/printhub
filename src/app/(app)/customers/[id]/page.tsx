@@ -2,21 +2,24 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
-import { ArrowLeft, Download, MessageCircle, Wallet } from 'lucide-react';
+import { useParams, useRouter } from 'next/navigation';
+import { ArrowLeft, Download, MessageCircle, Trash2, Wallet } from 'lucide-react';
 import { formatDateTimeIST, formatINR } from '@/lib/format';
 import { downloadCsv } from '@/lib/export';
 import { buildStatementPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
+import { DeleteCustomerModal } from '@/components/customers/DeleteCustomerModal';
 import { Badge, Button, Card, PageHeader } from '@/components/ui/primitives';
 
 export default function CustomerProfilePage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const { business, toast } = useApp();
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [sharing, setSharing] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const loadCustomer = () => {
     setLoading(true);
@@ -101,6 +104,11 @@ export default function CustomerProfilePage() {
               </Button>
             )}
             <Link href={`/payments/receive?customerId=${c.id}`}><Button size="sm"><Wallet className="h-3.5 w-3.5" /> Receive Payment</Button></Link>
+            {!Boolean(c.is_walkin) && (
+              <Button variant="danger" size="sm" onClick={() => setDeleteOpen(true)}>
+                <Trash2 className="h-3.5 w-3.5" /> Delete
+              </Button>
+            )}
           </>
         }
       />
@@ -158,6 +166,12 @@ export default function CustomerProfilePage() {
           ))}
         </div>
       </Card>
+
+      <DeleteCustomerModal
+        customer={deleteOpen ? c : null}
+        onClose={() => setDeleteOpen(false)}
+        onDeleted={() => router.replace('/customers')}
+      />
     </div>
   );
 }
