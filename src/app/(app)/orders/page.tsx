@@ -12,6 +12,7 @@ import {
   MessageCircle,
   Minus,
   Paperclip,
+  Pencil,
   Phone,
   Plus,
   QrCode,
@@ -92,8 +93,14 @@ export default function PrintOrdersPage() {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [quickStrip, setQuickStrip] = useState<'' | 'today' | 'overdue' | 'urgent' | 'balance'>('');
+  const [quickStrip, setQuickStrip] = useState<'' | 'today' | 'overdue' | 'active' | 'balance'>('');
   const [submitting, setSubmitting] = useState(false);
+  const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [editingOrderMeta, setEditingOrderMeta] = useState<{
+    orderNumber: string;
+    invoiceNumber?: string | null;
+    saleId?: string | null;
+  } | null>(null);
 
   // Customer lookup & form
   const [customerSearchOpen, setCustomerSearchOpen] = useState(false);
@@ -101,6 +108,7 @@ export default function PrintOrdersPage() {
   const [designFile, setDesignFile] = useState<File | null>(null);
   const [advanceMode, setAdvanceMode] = useState<'cash' | 'upi' | 'bank_transfer'>('cash');
   const [advanceAmountRupees, setAdvanceAmountRupees] = useState(0);
+  const [orderPrintQuality, setOrderPrintQuality] = useState('Star');
   const [savingRateIdx, setSavingRateIdx] = useState<number | null>(null);
 
   const createBlankOrderItem = useCallback((seed?: Partial<PrintOrderItemEntry>): PrintOrderItemEntry => {
@@ -217,8 +225,10 @@ export default function PrintOrdersPage() {
       const qs = new URLSearchParams(window.location.search);
       if (qs.get('tab') === 'studio' || qs.get('new') === '1') setActiveTab('studio');
       const flt = qs.get('filter');
-      if (flt === 'today' || flt === 'overdue' || flt === 'urgent' || flt === 'balance') {
+      if (flt === 'today' || flt === 'overdue' || flt === 'active' || flt === 'balance') {
         setQuickStrip(flt);
+      } else if (flt === 'urgent') {
+        setQuickStrip('active');
       }
       const w = Number(qs.get('w'));
       const h = Number(qs.get('h'));
@@ -231,6 +241,7 @@ export default function PrintOrdersPage() {
       const note = qs.get('note');
       const advParam = Number(qs.get('adv'));
       const payModeParam = qs.get('payMode');
+      if (qual) setOrderPrintQuality(qual);
       if (payModeParam === 'cash' || payModeParam === 'upi' || payModeParam === 'bank_transfer') {
         setAdvanceMode(payModeParam);
       }
@@ -287,11 +298,11 @@ export default function PrintOrdersPage() {
     return picked.length > 0 ? picked : services.slice(0, 8);
   }, [services]);
 
-  // #7 — Overdue / Today / Urgent / Balance counters
+  // #7 — Overdue / Today / Active Jobs / Balance counters
   const stripCounts = useMemo(() => {
     let todayCnt = 0;
     let overdueCnt = 0;
-    let urgentCnt = 0;
+    let activeCnt = 0;
     let balancePaise = 0;
     for (const o of orders) {
       const st = String(o.status || '');
@@ -299,12 +310,12 @@ export default function PrintOrdersPage() {
       const dDate = String(o.delivery_date || '').slice(0, 10);
       if (!closed && dDate === today) todayCnt++;
       if (!closed && dDate && dDate < today) overdueCnt++;
-      if (!closed && o.priority === 'urgent') urgentCnt++;
+      if (!closed) activeCnt++;
       if (!['cancelled', 'returned'].includes(st) && Number(o.remaining_paise || 0) > 0) {
         balancePaise += Number(o.remaining_paise || 0);
       }
     }
-    return { todayCnt, overdueCnt, urgentCnt, balancePaise };
+    return { todayCnt, overdueCnt, activeCnt, balancePaise };
   }, [orders, today]);
 
   const handleMobileChange = (val: string) => {
@@ -391,7 +402,7 @@ export default function PrintOrdersPage() {
         serviceId: last?.serviceId ?? null,
         serviceType: last?.serviceType ?? 'Flex Banner Printing',
         material: last?.material ?? 'Frontlit Flex 240 GSM',
-        printQuality: last?.printQuality ?? 'Star',
+        printQuality: orderPrintQuality || last?.printQuality || 'Star',
         ratePerUnit: last?.ratePerUnit ?? 15,
         isAreaMode: last?.isAreaMode ?? true,
         widthFt: 0,
@@ -405,6 +416,58 @@ export default function PrintOrdersPage() {
       syncOrderTotalFromItems(next);
       return next;
     });
+  };
+
+  const handleOrderQualityChange = (q: string) => {
+    setOrderPrintQuality(q);
+    setJobItems((prev) => prev.map((it) => ({ ...it, printQuality: q })));
+  };
+
+  const extractCleanUserNote = (rawInstructions: string) => {
+    const raw = rawInstructions.trim();
+    if (!raw) return '';
+    if (raw.includes(' | ')) {
+      const parts = raw.split(' | ');
+      const first = parts[0] || '';
+      if (/^(Quality:|Design |Extra |Adv |Full Due )/i.test(first)) {
+        return parts.slice(1).join(' | ').trim();
+      }
+    }
+    if (/^(Quality:|Adv |Full Due )/i.test(raw) && !raw.includes(' | ')) {
+      return '';
+    }
+    return raw;
+  };
+
+  const extractQualityFromOrder = (o: Record<string, unknown>, parsed: PrintOrderItemEntry[]) => {
+    const fromItem = parsed.find((it) => (it.printQuality || '').trim())?.printQuality?.trim();
+    if (fromItem) return fromItem;
+    const instr = String(o.instructions || '');
+    const m = instr.match(/Quality:\s*([^|·]+)/i);
+    if (m?.[1]?.trim()) return m[1].split(',')[0].trim();
+    return 'Star';
+  };
+
+  const resetStudioForm = () => {
+    setEditingOrderId(null);
+    setEditingOrderMeta(null);
+    setLinkedCustomer(null);
+    setDesignFile(null);
+    setAdvanceAmountRupees(0);
+    setAdvanceMode('cash');
+    setOrderPrintQuality('Star');
+    setJobItems([createBlankOrderItem({ printQuality: 'Star' })]);
+    setForm((prev) => ({
+      ...prev,
+      customerName: '',
+      customerMobile: '',
+      customerAddress: '',
+      deliveryDate: today,
+      priority: 'normal',
+      orderAmountRupees: 0,
+      advanceRupees: 0,
+      instructions: '',
+    }));
   };
 
   const duplicateJobItem = (index: number) => {
@@ -488,8 +551,7 @@ export default function PrintOrdersPage() {
     }
   };
 
-  // #3 — 1-Click Repeat Old Order (restores single or unlimited multi-item orders)
-  const handleRepeatOrder = (o: Record<string, unknown>) => {
+  const hydrateStudioFromOrder = (o: Record<string, unknown>, mode: 'repeat' | 'edit') => {
     const parsed = parseOrderItemsFromRecord(o).map((it) => {
       const svcMatch = services.find(
         (s) =>
@@ -502,7 +564,10 @@ export default function PrintOrdersPage() {
         isCustomService: !svcMatch,
       });
     });
+    const qual = extractQualityFromOrder(o, parsed);
     const amt = Number(o.order_amount_paise || 0) / 100;
+    const adv = mode === 'edit' ? Number(o.advance_paise || 0) / 100 : 0;
+
     setLinkedCustomer(
       customers.find((c) => c.id === String(o.customer_id)) || {
         id: String(o.customer_id || ''),
@@ -511,28 +576,52 @@ export default function PrintOrdersPage() {
         address: o.customer_address ? String(o.customer_address) : null,
       }
     );
-    setJobItems(parsed.length > 0 ? parsed : [createBlankOrderItem()]);
+    setOrderPrintQuality(qual);
+    setJobItems(
+      parsed.length > 0
+        ? parsed.map((it) => ({ ...it, printQuality: it.printQuality || qual }))
+        : [createBlankOrderItem({ printQuality: qual })]
+    );
     setForm({
       customerName: String(o.customer_name || ''),
       customerMobile: String(o.customer_mobile || ''),
       customerAddress: String(o.customer_address || ''),
-      deliveryDate: today,
-      priority: String(o.priority || 'normal'),
+      deliveryDate: mode === 'edit' && o.delivery_date ? String(o.delivery_date).slice(0, 10) : today,
+      priority: 'normal',
       orderAmountRupees: amt,
-      advanceRupees: 0,
-      advanceMethod: 'cash',
-      instructions: String(o.instructions || ''),
+      advanceRupees: adv,
+      advanceMethod: String(o.advance_method || 'cash'),
+      instructions: extractCleanUserNote(String(o.instructions || '')),
     });
     setDesignFile(null);
-    setAdvanceAmountRupees(0);
+    setAdvanceAmountRupees(adv);
     setAdvanceMode('cash');
+    if (mode === 'edit') {
+      setEditingOrderId(String(o.id));
+      setEditingOrderMeta({
+        orderNumber: String(o.order_number || ''),
+        invoiceNumber: o.invoice_number ? String(o.invoice_number) : null,
+        saleId: o.sale_id ? String(o.sale_id) : null,
+      });
+    } else {
+      setEditingOrderId(null);
+      setEditingOrderMeta(null);
+    }
     setActiveTab('studio');
     toast({
-      title: `Copied ${String(o.order_number)} (${parsed.length} item${parsed.length === 1 ? '' : 's'})!`,
-      description: 'Adjust qty/size/date and save.',
+      title:
+        mode === 'edit'
+          ? `Editing ${String(o.order_number)} (${parsed.length} item${parsed.length === 1 ? '' : 's'})`
+          : `Copied ${String(o.order_number)} (${parsed.length} item${parsed.length === 1 ? '' : 's'})!`,
+      description: mode === 'edit' ? 'Update size, quality, items, or amount and save.' : 'Adjust qty/size/date and save.',
       tone: 'info',
     });
   };
+
+  // #3 — 1-Click Repeat Old Order (restores single or unlimited multi-item orders)
+  const handleRepeatOrder = (o: Record<string, unknown>) => hydrateStudioFromOrder(o, 'repeat');
+
+  const handleEditOrder = (o: Record<string, unknown>) => hydrateStudioFromOrder(o, 'edit');
 
   const handleWhatsAppOrder = async (o: Record<string, unknown>, stLabel: string) => {
     const remPaise = Number(o.remaining_paise || 0);
@@ -575,6 +664,7 @@ export default function PrintOrdersPage() {
         ...it,
         serviceType: it.serviceType.trim() || 'Flex Banner Printing',
         material: (it.material || '').trim() || it.serviceType.trim() || 'Frontlit Flex 240 GSM',
+        printQuality: (orderPrintQuality || it.printQuality || 'Star').trim(),
         qty: safeQty,
       };
       return {
@@ -592,10 +682,7 @@ export default function PrintOrdersPage() {
 
       const primaryMethod = advanceMode;
       const chargeTags: string[] = [];
-      const qualities = Array.from(
-        new Set(normalizedItems.map((it) => (it.printQuality || '').trim()).filter(Boolean))
-      );
-      if (qualities.length > 0) chargeTags.push(`Quality: ${qualities.join(', ')}`);
+      if (orderPrintQuality.trim()) chargeTags.push(`Quality: ${orderPrintQuality.trim()}`);
       const totalDesign = round2(normalizedItems.reduce((s, it) => s + Number(it.designChargeRupees || 0), 0));
       const totalExtra = round2(normalizedItems.reduce((s, it) => s + Number(it.extraChargeRupees || 0), 0));
       if (totalDesign > 0) chargeTags.push(`Design ₹${totalDesign}`);
@@ -607,45 +694,51 @@ export default function PrintOrdersPage() {
       }
       const finalInstructions = [chargeTags.join(' · '), form.instructions.trim()].filter(Boolean).join(' | ');
 
-      const res = await fetch('/api/orders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          branchId: branches[0]?.id || '',
-          customerId: linkedCustomer?.id || null,
-          serviceId: normalizedItems[0]?.serviceId || null,
-          customerName: form.customerName.trim(),
-          customerMobile: form.customerMobile.trim(),
-          customerAddress: form.customerAddress.trim(),
-          serviceType: orderSummary.primaryServiceType,
-          material: normalizedItems[0]?.material || '',
-          dimensions: orderSummary.summaryDimensions,
-          widthFt: normalizedItems.length === 1 ? Number(normalizedItems[0].widthFt || 0) : 0,
-          heightFt: normalizedItems.length === 1 ? Number(normalizedItems[0].heightFt || 0) : 0,
-          qty: orderSummary.totalQty,
-          deliveryDate: form.deliveryDate,
-          priority: form.priority,
-          orderAmountRupees: Number(form.orderAmountRupees) || orderSummary.totalAmountRupees,
-          advanceRupees: totalAdvanceRupees,
-          advanceMethod: primaryMethod,
-          advancePayments: advancePayments.length > 0 ? advancePayments : undefined,
-          instructions: finalInstructions,
-          items: normalizedItems,
-        }),
-      });
+      const orderPayload = {
+        branchId: branches[0]?.id || '',
+        customerId: linkedCustomer?.id || null,
+        serviceId: normalizedItems[0]?.serviceId || null,
+        customerName: form.customerName.trim(),
+        customerMobile: form.customerMobile.trim(),
+        customerAddress: form.customerAddress.trim(),
+        serviceType: orderSummary.primaryServiceType,
+        material: normalizedItems[0]?.material || '',
+        dimensions: orderSummary.summaryDimensions,
+        widthFt: normalizedItems.length === 1 ? Number(normalizedItems[0].widthFt || 0) : 0,
+        heightFt: normalizedItems.length === 1 ? Number(normalizedItems[0].heightFt || 0) : 0,
+        qty: orderSummary.totalQty,
+        deliveryDate: form.deliveryDate,
+        priority: 'normal',
+        orderAmountRupees: Number(form.orderAmountRupees) || orderSummary.totalAmountRupees,
+        advanceRupees: totalAdvanceRupees,
+        advanceMethod: primaryMethod,
+        advancePayments: advancePayments.length > 0 ? advancePayments : undefined,
+        instructions: finalInstructions,
+        items: normalizedItems,
+      };
+
+      const isEdit = Boolean(editingOrderId);
+      const res = await fetch(
+        isEdit ? `/api/orders/${encodeURIComponent(String(editingOrderId))}` : '/api/orders',
+        {
+          method: isEdit ? 'PATCH' : 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(isEdit ? { action: 'edit', ...orderPayload } : orderPayload),
+        }
+      );
       const d = await res.json();
       if (!res.ok) {
-        toast({ title: d.error || 'Could not create order', tone: 'error' });
+        toast({ title: d.error || (isEdit ? 'Could not update order' : 'Could not create order'), tone: 'error' });
         return;
       }
 
       // #2 — Upload attached design file straight into private bucket linked to this order!
-      if (designFile && d.orderId) {
+      if (designFile && (d.orderId || editingOrderId)) {
         const fd = new FormData();
         fd.append('file', designFile);
-        fd.append('printOrderId', d.orderId);
-        if (d.customerId) fd.append('customerId', d.customerId);
-        fd.append('notes', `Attached with order ${d.orderNumber}`);
+        fd.append('printOrderId', String(d.orderId || editingOrderId));
+        if (d.customerId || linkedCustomer?.id) fd.append('customerId', String(d.customerId || linkedCustomer?.id));
+        fd.append('notes', `Attached with order ${d.orderNumber || editingOrderMeta?.orderNumber || ''}`);
         const uRes = await fetch('/api/design-files', { method: 'POST', body: fd });
         if (!uRes.ok) {
           const ud = await uRes.json().catch(() => ({}));
@@ -654,31 +747,24 @@ export default function PrintOrdersPage() {
       }
 
       toast({
-        title: `Order ${d.orderNumber} & Job Card ${d.jobCardNumber} created!`,
-        description: d.customerCreated
+        title: isEdit
+          ? `Print Order ${d.orderNumber || editingOrderMeta?.orderNumber || ''} updated!`
+          : `Order ${d.orderNumber} & Job Card ${d.jobCardNumber} created!`,
+        description: isEdit
+          ? d.linkedSaleId
+            ? 'Print order updated (linked invoice bhi Edit kar sakte hain).'
+            : 'Updated size, quality & amount saved cleanly.'
+          : d.customerCreated
           ? `New customer "${d.customerName}" auto-saved${designFile ? ' + design uploaded' : ''}.`
           : `Linked to ${d.customerName}${designFile ? ' + design uploaded' : ''}.`,
         tone: 'success',
       });
-      setLinkedCustomer(null);
-      setDesignFile(null);
-      setAdvanceAmountRupees(0);
-      setAdvanceMode('cash');
-      setJobItems([createBlankOrderItem()]);
-      setForm((prev) => ({
-        ...prev,
-        customerName: '',
-        customerMobile: '',
-        customerAddress: '',
-        orderAmountRupees: 0,
-        advanceRupees: 0,
-        instructions: '',
-      }));
+      resetStudioForm();
       loadOrders();
       loadCustomers();
       setActiveTab('orders');
     } catch {
-      toast({ title: 'Network error while creating order.', tone: 'error' });
+      toast({ title: 'Network error while saving order.', tone: 'error' });
     } finally {
       setSubmitting(false);
     }
@@ -753,7 +839,7 @@ export default function PrintOrdersPage() {
     if (statusFilter && st !== statusFilter) return false;
     if (quickStrip === 'today' && !(!closed && dDate === today)) return false;
     if (quickStrip === 'overdue' && !(!closed && dDate && dDate < today)) return false;
-    if (quickStrip === 'urgent' && !(!closed && o.priority === 'urgent')) return false;
+    if (quickStrip === 'active' && closed) return false;
     if (quickStrip === 'balance' && !(!['cancelled', 'returned'].includes(st) && Number(o.remaining_paise || 0) > 0)) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
@@ -775,7 +861,10 @@ export default function PrintOrdersPage() {
             {activeTab === 'orders' ? (
               <Button
                 size="sm"
-                onClick={() => setActiveTab('studio')}
+                onClick={() => {
+                  resetStudioForm();
+                  setActiveTab('studio');
+                }}
                 className="whitespace-nowrap bg-emerald-green hover:bg-emerald-800 text-white border-0"
               >
                 <Plus className="h-4 w-4" /> New Print Order
@@ -789,7 +878,7 @@ export default function PrintOrdersPage() {
         }
       />
 
-      {/* #7 — Today / Overdue / Urgent / Balance Summary Strip */}
+      {/* #7 — Today / Overdue / Active / Balance Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
           type="button"
@@ -825,18 +914,18 @@ export default function PrintOrdersPage() {
 
         <button
           type="button"
-          onClick={() => { setActiveTab('orders'); setQuickStrip((p) => (p === 'urgent' ? '' : 'urgent')); }}
+          onClick={() => { setActiveTab('orders'); setQuickStrip((p) => (p === 'active' ? '' : 'active')); }}
           className={`text-left p-3.5 rounded-2xl border transition-all ${
-            quickStrip === 'urgent'
-              ? 'bg-amber-500/15 border-amber-500/60 shadow-sm'
-              : 'bg-surface-card border-surface-border hover:border-amber-500/40'
+            quickStrip === 'active'
+              ? 'bg-electric-blue/15 border-electric-blue/60 shadow-sm'
+              : 'bg-surface-card border-surface-border hover:border-electric-blue/40'
           }`}
         >
           <div className="flex items-center justify-between text-[11px] font-semibold text-ink-subtle">
-            <span>Urgent Priority</span>
-            <ClipboardList className="h-4 w-4 text-amber-500" />
+            <span>Active Orders</span>
+            <ClipboardList className="h-4 w-4 text-electric-blue" />
           </div>
-          <div className="font-display font-extrabold text-2xl text-amber-600 dark:text-amber-400 mt-1">{stripCounts.urgentCnt}</div>
+          <div className="font-display font-extrabold text-2xl text-electric-blue mt-1">{stripCounts.activeCnt}</div>
         </button>
 
         <button
@@ -880,8 +969,8 @@ export default function PrintOrdersPage() {
                 : 'text-ink-subtle hover:text-ink'
             }`}
           >
-            <Plus className="h-3.5 w-3.5" />
-            New Print Order
+            {editingOrderId ? <Pencil className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            {editingOrderId ? `Edit ${editingOrderMeta?.orderNumber || 'Order'}` : 'New Print Order'}
           </button>
         </div>
         {quickStrip && (
@@ -899,19 +988,51 @@ export default function PrintOrdersPage() {
               <div className="flex items-center justify-between gap-2 pb-3 border-b border-surface-border">
                 <div className="flex items-center gap-2.5">
                   <div className="h-9 w-9 rounded-[7px] bg-surface-high border border-surface-border text-ink flex items-center justify-center shrink-0">
-                    <ClipboardList className="h-4 w-4" />
+                    {editingOrderId ? <Pencil className="h-4 w-4 text-electric-blue" /> : <ClipboardList className="h-4 w-4" />}
                   </div>
                   <div>
-                    <h2 className="font-display font-bold text-base text-ink">New Print Order</h2>
-                    <p className="text-[11px] text-ink-subtle">Auto-finds or creates customer · Press Alt+N anytime</p>
+                    <h2 className="font-display font-bold text-base text-ink">
+                      {editingOrderId ? `Edit Print Order — ${editingOrderMeta?.orderNumber || ''}` : 'New Print Order'}
+                    </h2>
+                    <p className="text-[11px] text-ink-subtle">
+                      {editingOrderId
+                        ? 'Order details, size, print quality aur amount update karein'
+                        : 'Auto-finds or creates customer · Press Alt+N anytime'}
+                    </p>
                   </div>
                 </div>
-                {linkedCustomer ? (
-                  <Badge tone="green" className="shrink-0"><UserCheck className="h-3 w-3" /> Existing</Badge>
-                ) : form.customerName.trim().length >= 2 ? (
-                  <Badge tone="cyan" className="shrink-0"><UserPlus className="h-3 w-3" /> New</Badge>
-                ) : null}
+                <div className="flex items-center gap-2 shrink-0">
+                  {editingOrderId && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        resetStudioForm();
+                        setActiveTab('orders');
+                      }}
+                    >
+                      <X className="h-3.5 w-3.5" /> Cancel Edit
+                    </Button>
+                  )}
+                  {linkedCustomer ? (
+                    <Badge tone="green"><UserCheck className="h-3 w-3" /> Existing</Badge>
+                  ) : form.customerName.trim().length >= 2 ? (
+                    <Badge tone="cyan"><UserPlus className="h-3 w-3" /> New</Badge>
+                  ) : null}
+                </div>
               </div>
+
+              {editingOrderMeta?.saleId && (
+                <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-ink">
+                    Note: Ye order already Invoice <strong>{editingOrderMeta.invoiceNumber || ''}</strong> ban chuka hai.
+                  </span>
+                  <Link href={`/invoices/${editingOrderMeta.saleId}/edit`} className="text-electric-blue font-semibold hover:underline">
+                    Invoice Edit karein →
+                  </Link>
+                </div>
+              )}
 
               <form onSubmit={handleCreate} className="space-y-3.5">
                 {/* Customer Mobile + Name */}
@@ -992,19 +1113,24 @@ export default function PrintOrdersPage() {
                   />
                 </div>
 
-                {/* Order Priority & Delivery Date */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <Label>Delivery Date</Label>
-                    <Input type="date" value={form.deliveryDate} onChange={(e) => setForm((prev) => ({ ...prev, deliveryDate: e.target.value }))} />
-                  </div>
-                  <div>
-                    <Label>Priority</Label>
-                    <Select value={form.priority} onChange={(e) => setForm((prev) => ({ ...prev, priority: e.target.value }))}>
-                      <option value="normal">Normal</option>
-                      <option value="high">High</option>
-                      <option value="urgent">Urgent</option>
-                    </Select>
+                {/* Print Quality (Moved UP — Star / Semi / Medium / Low / Customize) & Delivery Date */}
+                <div className="rounded-2xl bg-surface-low border border-surface-border p-3.5 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                    <div className="sm:col-span-2">
+                      <PrintQualityPicker
+                        value={orderPrintQuality}
+                        onChange={handleOrderQualityChange}
+                        label="Print Quality — Kisme Chhapwana Hai (Star / Semi / Medium / Low / Customize)"
+                      />
+                    </div>
+                    <div>
+                      <Label>Delivery Date</Label>
+                      <Input
+                        type="date"
+                        value={form.deliveryDate}
+                        onChange={(e) => setForm((prev) => ({ ...prev, deliveryDate: e.target.value }))}
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -1048,6 +1174,11 @@ export default function PrintOrdersPage() {
                             <span className="font-semibold text-xs sm:text-sm text-ink truncate">
                               {item.serviceType || `Flex / Print Item ${idx + 1}`}
                             </span>
+                            {orderPrintQuality && (
+                              <Badge tone="cyan" className="text-[10px] shrink-0">
+                                {orderPrintQuality}
+                              </Badge>
+                            )}
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span className="font-mono font-bold text-xs text-electric-blue dark:text-cyan mr-1">
@@ -1228,15 +1359,6 @@ export default function PrintOrdersPage() {
                               onValueChange={(v) => updateJobItem(idx, { extraChargeRupees: v })}
                             />
                           </div>
-                        </div>
-
-                        {/* Print Quality per Item */}
-                        <div className="rounded-xl bg-surface-card/70 border border-surface-border p-2.5">
-                          <PrintQualityPicker
-                            value={item.printQuality || 'Star'}
-                            onChange={(q) => updateJobItem(idx, { printQuality: q })}
-                            label="Print Quality (Star / Semi / Medium / Low / Customize)"
-                          />
                         </div>
 
                         {/* Compact Live Auto-Calculation Line */}
@@ -1494,8 +1616,14 @@ export default function PrintOrdersPage() {
                   disabled={submitting}
                   className="w-full h-11 bg-emerald-green hover:bg-emerald-800 text-white border-0"
                 >
-                  <Plus className="h-4 w-4" />
-                  {submitting ? 'Saving Order & Design...' : 'Save Print Order & Job Card'}
+                  {editingOrderId ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                  {submitting
+                    ? editingOrderId
+                      ? 'Updating Order...'
+                      : 'Saving Order & Design...'
+                    : editingOrderId
+                    ? 'Update Print Order'
+                    : 'Save Print Order & Job Card'}
                 </Button>
               </form>
             </Card>
@@ -1608,7 +1736,6 @@ export default function PrintOrdersPage() {
                             </td>
                             <td className="py-2.5 px-2.5 text-xs whitespace-nowrap">
                               <div>{o.delivery_date ? formatDateIST(String(o.delivery_date)) : '—'}</div>
-                              {o.priority === 'urgent' && <Badge tone="red" className="mt-1">URGENT</Badge>}
                             </td>
                             <td className="py-2.5 px-2.5 text-right font-mono text-xs whitespace-nowrap">
                               <div className="font-bold text-ink">{formatINR(Number(o.order_amount_paise))}</div>
@@ -1645,6 +1772,9 @@ export default function PrintOrdersPage() {
                                     <QrCode className="h-3.5 w-3.5" />
                                   </Button>
                                 )}
+                                <Button size="icon" variant="outline" className="h-7 w-7 text-electric-blue" onClick={() => handleEditOrder(o)} title="Edit Print Order">
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </Button>
                                 <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => handleRepeatOrder(o)} title="Repeat / Duplicate Order">
                                   <Copy className="h-3.5 w-3.5" />
                                 </Button>
@@ -1721,6 +1851,9 @@ export default function PrintOrdersPage() {
                             title="WhatsApp + PDF"
                           >
                             <MessageCircle className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => handleEditOrder(o)} title="Edit Print Order" className="text-electric-blue">
+                            <Pencil className="h-3.5 w-3.5" />
                           </Button>
                           <Button size="sm" variant="outline" onClick={() => handleRepeatOrder(o)}><Copy className="h-3.5 w-3.5" /></Button>
                           <Link href={`/jobs/${o.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /></Button></Link>

@@ -72,6 +72,17 @@ export const completeSaleSchema = z.object({
   ).default([]),
 });
 
+export const editSaleSchema = completeSaleSchema
+  .omit({
+    branchId: true,
+    idempotencyKey: true,
+    createPrintJob: true,
+    deliveryDate: true,
+  })
+  .extend({
+    saleDate: z.string().optional(),
+  });
+
 export const productSchema = z.object({
   sku: z.string().min(1).max(60),
   barcode: z.string().max(80).optional().nullable(),

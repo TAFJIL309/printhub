@@ -131,6 +131,378 @@ export interface CompleteSaleResult {
   duplicatePrevented: boolean;
 }
 
+export interface UpdateSalePayload {
+  saleId: string;
+  businessId: string;
+  userId: string;
+  userName: string;
+  customerId: string;
+  saleDate?: string;
+  salespersonName?: string;
+  isGstInvoice: boolean;
+  taxInclusive: boolean;
+  overallDiscountRupees: number;
+  overallDiscountPercent: number;
+  deliveryChargeRupees: number;
+  designChargeRupees: number;
+  installationChargeRupees: number;
+  additionalChargesRupees: number;
+  applyRoundOff: boolean;
+  notes?: string;
+  bankAccountId?: string | null;
+  upiAccountId?: string | null;
+  items: CompleteSalePayload['items'];
+  payments: CompleteSalePayload['payments'];
+}
+
+interface PreparedSaleItem {
+  itemType: 'product' | 'service';
+  itemId?: string | null;
+  itemName: string;
+  hsnSac?: string | null;
+  pricingUnit?: string | null;
+  widthFt?: number | null;
+  heightFt?: number | null;
+  areaSqFt?: number | null;
+  qty: number;
+  unitPriceRupees: number;
+  unitCostRupees?: number;
+  discountRupees?: number;
+  discountPercent?: number;
+  taxRate: number;
+  extraChargesRupees?: number;
+  metadata?: Record<string, unknown>;
+  effectiveQty: number;
+  unitPricePaise: number;
+  unitCostPaise: number;
+  discPaise: number;
+  extraPaise: number;
+  lineTax: number;
+  lineTaxable: number;
+  lineTotal: number;
+}
+
+async function computeSaleItemsAndTotals(
+  db: AsyncDb,
+  params: {
+    businessId: string;
+    branchId: string;
+    isGstInvoice: boolean;
+    taxInclusive: boolean;
+    overallDiscountRupees: number;
+    overallDiscountPercent: number;
+    deliveryChargeRupees: number;
+    designChargeRupees: number;
+    installationChargeRupees: number;
+    additionalChargesRupees: number;
+    applyRoundOff: boolean;
+    items: CompleteSalePayload['items'];
+    payments: CompleteSalePayload['payments'];
+  }
+) {
+  let subtotalPaise = 0;
+  let itemDiscountPaise = 0;
+  let totalItemTaxPaise = 0;
+  let totalCogsPaise = 0;
+  let totalExtraOnItemsPaise = 0;
+
+  const preparedItems: PreparedSaleItem[] = [];
+  for (const item of params.items) {
+    const effectiveQty = item.areaSqFt && item.areaSqFt > 0 ? item.areaSqFt : item.qty;
+    const unitPricePaise = toPaise(item.unitPriceRupees);
+    let unitCostPaise = toPaise(item.unitCostRupees ?? 0);
+
+    if (item.itemType === 'product' && item.itemId) {
+      const prod = await db
+        .prepare('SELECT cost_price_paise, name FROM products WHERE id = ? AND business_id = ?')
+        .get<{ cost_price_paise: number; name: string }>(item.itemId, params.businessId);
+      if (prod && unitCostPaise === 0) unitCostPaise = Number(prod.cost_price_paise);
+
+      const inv = await db
+        .prepare('SELECT id, qty_on_hand FROM inventory WHERE branch_id = ? AND item_type = ? AND item_id = ?')
+        .get<{ id: string; qty_on_hand: number }>(params.branchId, 'product', item.itemId);
+      const available = inv ? Number(inv.qty_on_hand) : 0;
+      if (available < item.qty) {
+        throw new Error(
+          `Insufficient stock for "${item.itemName}". Available: ${available}, requested: ${item.qty}`
+        );
+      }
+    } else if (item.itemType === 'service' && item.itemId) {
+      const svc = await db
+        .prepare('SELECT cost_price_paise FROM services WHERE id = ? AND business_id = ?')
+        .get<{ cost_price_paise: number }>(item.itemId, params.businessId);
+      if (svc && unitCostPaise === 0) unitCostPaise = Number(svc.cost_price_paise);
+    }
+
+    const lineGross = Math.round(effectiveQty * unitPricePaise);
+    const discPaise = Math.min(
+      lineGross,
+      item.discountPercent
+        ? Math.round((lineGross * item.discountPercent) / 100)
+        : toPaise(item.discountRupees ?? 0)
+    );
+    const extraPaise = toPaise(item.extraChargesRupees ?? 0);
+    const lineNet = lineGross - discPaise + extraPaise;
+    const gstRate = params.isGstInvoice ? Math.max(0, Number(item.taxRate ?? 0)) : 0;
+
+    let lineTaxable = lineNet;
+    let lineTax = 0;
+    if (gstRate > 0) {
+      if (params.taxInclusive) {
+        lineTaxable = Math.round(lineNet / (1 + gstRate / 100));
+        lineTax = lineNet - lineTaxable;
+      } else {
+        lineTax = Math.round((lineNet * gstRate) / 100);
+      }
+    }
+
+    const lineTotal = params.taxInclusive ? lineNet : lineNet + lineTax;
+    const lineCogs = Math.round(effectiveQty * unitCostPaise);
+
+    subtotalPaise += lineGross;
+    itemDiscountPaise += discPaise;
+    totalExtraOnItemsPaise += extraPaise;
+    totalItemTaxPaise += lineTax;
+    totalCogsPaise += lineCogs;
+
+    preparedItems.push({
+      ...item,
+      effectiveQty,
+      unitPricePaise,
+      unitCostPaise,
+      discPaise,
+      extraPaise,
+      taxRate: gstRate,
+      lineTax,
+      lineTaxable,
+      lineTotal,
+    });
+  }
+
+  const deliveryPaise = toPaise(params.deliveryChargeRupees);
+  const designPaise = toPaise(params.designChargeRupees);
+  const installPaise = toPaise(params.installationChargeRupees);
+  const addChargesPaise = toPaise(params.additionalChargesRupees) + totalExtraOnItemsPaise;
+
+  const baseBeforeOverallDisc =
+    subtotalPaise - itemDiscountPaise + deliveryPaise + designPaise + installPaise + addChargesPaise;
+
+  const overallDiscPaise = Math.min(
+    baseBeforeOverallDisc,
+    params.overallDiscountPercent > 0
+      ? Math.round((baseBeforeOverallDisc * params.overallDiscountPercent) / 100)
+      : toPaise(params.overallDiscountRupees)
+  );
+
+  const netBeforeTax = Math.max(0, baseBeforeOverallDisc - overallDiscPaise);
+  const taxPaise = params.isGstInvoice ? totalItemTaxPaise : 0;
+  const cgstPaise = Math.floor(taxPaise / 2);
+  const sgstPaise = taxPaise - cgstPaise;
+  const taxablePaise = params.taxInclusive ? netBeforeTax - taxPaise : netBeforeTax;
+  const unroundedTotal = params.taxInclusive ? netBeforeTax : netBeforeTax + taxPaise;
+  const roundedTotal = params.applyRoundOff
+    ? Math.round(unroundedTotal / 100) * 100
+    : unroundedTotal;
+  const roundOffPaise = roundedTotal - unroundedTotal;
+
+  const paidPaise = Math.min(
+    roundedTotal,
+    params.payments
+      .filter((p) => p.method !== 'credit')
+      .reduce((sum, p) => sum + toPaise(p.amountRupees), 0)
+  );
+  const duePaise = Math.max(0, roundedTotal - paidPaise);
+  const paymentStatus = duePaise === 0 ? 'paid' : paidPaise > 0 ? 'partial' : 'unpaid';
+
+  return {
+    preparedItems,
+    subtotalPaise,
+    itemDiscountPaise,
+    deliveryPaise,
+    designPaise,
+    installPaise,
+    addChargesPaise,
+    overallDiscPaise,
+    taxablePaise,
+    cgstPaise,
+    sgstPaise,
+    taxPaise,
+    roundOffPaise,
+    roundedTotal,
+    totalCogsPaise,
+    paidPaise,
+    duePaise,
+    paymentStatus,
+  };
+}
+
+async function insertSaleItemsAndDeductStock(
+  db: AsyncDb,
+  params: {
+    saleId: string;
+    invoiceNumber: string;
+    businessId: string;
+    branchId: string;
+    userId: string;
+    preparedItems: PreparedSaleItem[];
+    movementNotePrefix?: string;
+  }
+) {
+  let hasServiceItem = false;
+  let firstServiceItem: PreparedSaleItem | null = null;
+
+  for (const item of params.preparedItems) {
+    if (item.itemType === 'service') {
+      hasServiceItem = true;
+      if (!firstServiceItem) firstServiceItem = item;
+    }
+
+    await db
+      .prepare(
+        `INSERT INTO sale_items (
+          id, sale_id, item_type, item_id, item_name, hsn_sac, pricing_unit,
+          width_ft, height_ft, area_sqft, qty, unit_price_paise, unit_cost_paise,
+          discount_paise, tax_rate, tax_paise, extra_charges_paise, line_total_paise, metadata_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        crypto.randomUUID(),
+        params.saleId,
+        item.itemType,
+        item.itemId ?? null,
+        item.itemName,
+        item.hsnSac ?? null,
+        item.pricingUnit ?? null,
+        item.widthFt ?? null,
+        item.heightFt ?? null,
+        item.areaSqFt ?? null,
+        item.qty,
+        item.unitPricePaise,
+        item.unitCostPaise,
+        item.discPaise,
+        item.taxRate,
+        item.lineTax,
+        item.extraPaise,
+        item.lineTotal,
+        JSON.stringify(item.metadata ?? {})
+      );
+
+    if (item.itemType === 'product' && item.itemId) {
+      await db
+        .prepare(
+          `UPDATE inventory SET qty_on_hand = qty_on_hand - ?, updated_at = datetime('now')
+           WHERE branch_id = ? AND item_type = 'product' AND item_id = ?`
+        )
+        .run(item.qty, params.branchId, item.itemId);
+
+      await db
+        .prepare(
+          `INSERT INTO stock_movements (id, business_id, branch_id, item_type, item_id, movement_type, qty_delta, unit_cost_paise, reference_type, reference_id, notes, created_by)
+           VALUES (?, ?, ?, 'product', ?, 'sale', ?, ?, 'sale', ?, ?, ?)`
+        )
+        .run(
+          crypto.randomUUID(),
+          params.businessId,
+          params.branchId,
+          item.itemId,
+          -item.qty,
+          item.unitCostPaise,
+          params.saleId,
+          `${params.movementNotePrefix || 'Sold on'} ${params.invoiceNumber}`,
+          params.userId
+        );
+    }
+  }
+
+  return { hasServiceItem, firstServiceItem };
+}
+
+async function recordSalePaymentsAndJournalDebits(
+  db: AsyncDb,
+  params: {
+    saleId: string;
+    invoiceNumber: string;
+    saleDate: string;
+    businessId: string;
+    branchId: string;
+    customerId: string;
+    userId: string;
+    bankAccountId?: string | null;
+    upiAccountId?: string | null;
+    roundedTotal: number;
+    duePaise: number;
+    payments: CompleteSalePayload['payments'];
+  }
+) {
+  const journalDebits: Array<{ accountCode: string; debitPaise: number; description?: string }> = [];
+  const existingSalePayRows = await db
+    .prepare('SELECT payment_number FROM payments WHERE business_id = ? AND payment_number LIKE ?')
+    .all<{ payment_number: string }>(params.businessId, `PAY-${params.invoiceNumber}-%`);
+  const usedSalePays = existingSalePayRows.map((r) => r.payment_number);
+
+  let remainingPaidBudget = params.roundedTotal;
+  for (let idx = 0; idx < params.payments.length; idx++) {
+    const p = params.payments[idx];
+    if (p.method === 'credit' || p.amountRupees <= 0 || remainingPaidBudget <= 0) continue;
+    const rawPaise = toPaise(p.amountRupees);
+    const amtPaise = Math.min(remainingPaidBudget, rawPaise);
+    remainingPaidBudget -= amtPaise;
+    if (amtPaise <= 0) continue;
+
+    const payId = crypto.randomUUID();
+    const payNum = computeNextPrefixedNumber(usedSalePays, {
+      prefix: `PAY-${params.invoiceNumber}-`,
+      startAt: idx + 1,
+    });
+    usedSalePays.push(payNum);
+    await db
+      .prepare(
+        `INSERT INTO payments (id, business_id, branch_id, payment_number, direction, party_type, party_id, method, bank_account_id, upi_account_id, amount_paise, reference_number, provider_status, payment_date, created_by)
+         VALUES (?, ?, ?, ?, 'in', 'customer', ?, ?, ?, ?, ?, ?, 'verified_manual', ?, ?)`
+      )
+      .run(
+        payId,
+        params.businessId,
+        params.branchId,
+        payNum,
+        params.customerId,
+        p.method,
+        p.bankAccountId ?? params.bankAccountId ?? null,
+        p.upiAccountId ?? params.upiAccountId ?? null,
+        amtPaise,
+        p.referenceNumber ?? null,
+        params.saleDate,
+        params.userId
+      );
+    await db
+      .prepare(
+        `INSERT INTO payment_allocations (id, payment_id, target_type, target_id, allocated_paise)
+         VALUES (?, ?, 'sale', ?, ?)`
+      )
+      .run(crypto.randomUUID(), payId, params.saleId, amtPaise);
+
+    if (['bank_transfer', 'debit_card', 'credit_card', 'cheque'].includes(p.method)) {
+      const bId = p.bankAccountId ?? params.bankAccountId;
+      if (bId) {
+        await db
+          .prepare('UPDATE bank_accounts SET current_balance_paise = current_balance_paise + ? WHERE id = ?')
+          .run(amtPaise, bId);
+      }
+      journalDebits.push({ accountCode: '1010', debitPaise: amtPaise, description: `Payment (${p.method}) ${params.invoiceNumber}` });
+    } else if (['upi', 'qr'].includes(p.method)) {
+      journalDebits.push({ accountCode: '1020', debitPaise: amtPaise, description: `UPI ${params.invoiceNumber}` });
+    } else {
+      journalDebits.push({ accountCode: '1000', debitPaise: amtPaise, description: `Cash ${params.invoiceNumber}` });
+    }
+  }
+
+  if (params.duePaise > 0) {
+    journalDebits.push({ accountCode: '1100', debitPaise: params.duePaise, description: `Receivable ${params.invoiceNumber}` });
+  }
+
+  return journalDebits;
+}
+
 export async function completeSaleAtomic(
   db: AsyncDb,
   payload: CompleteSalePayload
@@ -148,120 +520,26 @@ export async function completeSaleAtomic(
 
     const invoiceNumber = await nextBranchInvoiceNumber(db, payload.branchId, payload.businessId);
     const saleId = crypto.randomUUID();
-
-    let subtotalPaise = 0;
-    let itemDiscountPaise = 0;
-    let totalItemTaxPaise = 0;
-    let totalCogsPaise = 0;
-    let totalExtraOnItemsPaise = 0;
-
-    const preparedItems = [];
-    for (const item of payload.items) {
-      const effectiveQty = item.areaSqFt && item.areaSqFt > 0 ? item.areaSqFt : item.qty;
-      const unitPricePaise = toPaise(item.unitPriceRupees);
-      let unitCostPaise = toPaise(item.unitCostRupees ?? 0);
-
-      if (item.itemType === 'product' && item.itemId) {
-        const prod = await db
-          .prepare('SELECT cost_price_paise, name FROM products WHERE id = ? AND business_id = ?')
-          .get<{ cost_price_paise: number; name: string }>(item.itemId, payload.businessId);
-        if (prod && unitCostPaise === 0) unitCostPaise = Number(prod.cost_price_paise);
-
-        const inv = await db
-          .prepare('SELECT id, qty_on_hand FROM inventory WHERE branch_id = ? AND item_type = ? AND item_id = ?')
-          .get<{ id: string; qty_on_hand: number }>(payload.branchId, 'product', item.itemId);
-        const available = inv ? Number(inv.qty_on_hand) : 0;
-        if (available < item.qty) {
-          throw new Error(
-            `Insufficient stock for "${item.itemName}". Available: ${available}, requested: ${item.qty}`
-          );
-        }
-      } else if (item.itemType === 'service' && item.itemId) {
-        const svc = await db
-          .prepare('SELECT cost_price_paise FROM services WHERE id = ? AND business_id = ?')
-          .get<{ cost_price_paise: number }>(item.itemId, payload.businessId);
-        if (svc && unitCostPaise === 0) unitCostPaise = Number(svc.cost_price_paise);
-      }
-
-      const lineGross = Math.round(effectiveQty * unitPricePaise);
-      const discPaise = Math.min(
-        lineGross,
-        item.discountPercent
-          ? Math.round((lineGross * item.discountPercent) / 100)
-          : toPaise(item.discountRupees ?? 0)
-      );
-      const extraPaise = toPaise(item.extraChargesRupees ?? 0);
-      const lineNet = lineGross - discPaise + extraPaise;
-      const gstRate = payload.isGstInvoice ? Math.max(0, Number(item.taxRate ?? 0)) : 0;
-
-      let lineTaxable = lineNet;
-      let lineTax = 0;
-      if (gstRate > 0) {
-        if (payload.taxInclusive) {
-          lineTaxable = Math.round(lineNet / (1 + gstRate / 100));
-          lineTax = lineNet - lineTaxable;
-        } else {
-          lineTax = Math.round((lineNet * gstRate) / 100);
-        }
-      }
-
-      const lineTotal = payload.taxInclusive ? lineNet : lineNet + lineTax;
-      const lineCogs = Math.round(effectiveQty * unitCostPaise);
-
-      subtotalPaise += lineGross;
-      itemDiscountPaise += discPaise;
-      totalExtraOnItemsPaise += extraPaise;
-      totalItemTaxPaise += lineTax;
-      totalCogsPaise += lineCogs;
-
-      preparedItems.push({
-        ...item,
-        effectiveQty,
-        unitPricePaise,
-        unitCostPaise,
-        discPaise,
-        extraPaise,
-        taxRate: gstRate,
-        lineTax,
-        lineTaxable,
-        lineTotal,
-      });
-    }
-
-    const deliveryPaise = toPaise(payload.deliveryChargeRupees);
-    const designPaise = toPaise(payload.designChargeRupees);
-    const installPaise = toPaise(payload.installationChargeRupees);
-    const addChargesPaise = toPaise(payload.additionalChargesRupees) + totalExtraOnItemsPaise;
-
-    const baseBeforeOverallDisc =
-      subtotalPaise - itemDiscountPaise + deliveryPaise + designPaise + installPaise + addChargesPaise;
-
-    const overallDiscPaise = Math.min(
-      baseBeforeOverallDisc,
-      payload.overallDiscountPercent > 0
-        ? Math.round((baseBeforeOverallDisc * payload.overallDiscountPercent) / 100)
-        : toPaise(payload.overallDiscountRupees)
-    );
-
-    const netBeforeTax = Math.max(0, baseBeforeOverallDisc - overallDiscPaise);
-    const taxPaise = payload.isGstInvoice ? totalItemTaxPaise : 0;
-    const cgstPaise = Math.floor(taxPaise / 2);
-    const sgstPaise = taxPaise - cgstPaise;
-    const taxablePaise = payload.taxInclusive ? netBeforeTax - taxPaise : netBeforeTax;
-    const unroundedTotal = payload.taxInclusive ? netBeforeTax : netBeforeTax + taxPaise;
-    const roundedTotal = payload.applyRoundOff
-      ? Math.round(unroundedTotal / 100) * 100
-      : unroundedTotal;
-    const roundOffPaise = roundedTotal - unroundedTotal;
-
-    const paidPaise = Math.min(
+    const {
+      preparedItems,
+      subtotalPaise,
+      itemDiscountPaise,
+      deliveryPaise,
+      designPaise,
+      installPaise,
+      addChargesPaise,
+      overallDiscPaise,
+      taxablePaise,
+      cgstPaise,
+      sgstPaise,
+      taxPaise,
+      roundOffPaise,
       roundedTotal,
-      payload.payments
-        .filter((p) => p.method !== 'credit')
-        .reduce((sum, p) => sum + toPaise(p.amountRupees), 0)
-    );
-    const duePaise = Math.max(0, roundedTotal - paidPaise);
-    const paymentStatus = duePaise === 0 ? 'paid' : paidPaise > 0 ? 'partial' : 'unpaid';
+      totalCogsPaise,
+      paidPaise,
+      duePaise,
+      paymentStatus,
+    } = await computeSaleItemsAndTotals(db, payload);
 
     const saleDate = new Date().toISOString();
     await db
@@ -307,71 +585,14 @@ export async function completeSaleAtomic(
         payload.notes ?? null
       );
 
-    let hasServiceItem = false;
-    let firstServiceItem: (typeof preparedItems)[0] | null = null;
-
-    for (const item of preparedItems) {
-      if (item.itemType === 'service') {
-        hasServiceItem = true;
-        if (!firstServiceItem) firstServiceItem = item;
-      }
-
-      await db
-        .prepare(
-          `INSERT INTO sale_items (
-            id, sale_id, item_type, item_id, item_name, hsn_sac, pricing_unit,
-            width_ft, height_ft, area_sqft, qty, unit_price_paise, unit_cost_paise,
-            discount_paise, tax_rate, tax_paise, extra_charges_paise, line_total_paise, metadata_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          crypto.randomUUID(),
-          saleId,
-          item.itemType,
-          item.itemId ?? null,
-          item.itemName,
-          item.hsnSac ?? null,
-          item.pricingUnit ?? null,
-          item.widthFt ?? null,
-          item.heightFt ?? null,
-          item.areaSqFt ?? null,
-          item.qty,
-          item.unitPricePaise,
-          item.unitCostPaise,
-          item.discPaise,
-          item.taxRate,
-          item.lineTax,
-          item.extraPaise,
-          item.lineTotal,
-          JSON.stringify(item.metadata ?? {})
-        );
-
-      if (item.itemType === 'product' && item.itemId) {
-        await db
-          .prepare(
-            `UPDATE inventory SET qty_on_hand = qty_on_hand - ?, updated_at = datetime('now')
-             WHERE branch_id = ? AND item_type = 'product' AND item_id = ?`
-          )
-          .run(item.qty, payload.branchId, item.itemId);
-
-        await db
-          .prepare(
-            `INSERT INTO stock_movements (id, business_id, branch_id, item_type, item_id, movement_type, qty_delta, unit_cost_paise, reference_type, reference_id, notes, created_by)
-             VALUES (?, ?, ?, 'product', ?, 'sale', ?, ?, 'sale', ?, ?, ?)`
-          )
-          .run(
-            crypto.randomUUID(),
-            payload.businessId,
-            payload.branchId,
-            item.itemId,
-            -item.qty,
-            item.unitCostPaise,
-            saleId,
-            `Sold on ${invoiceNumber}`,
-            payload.userId
-          );
-      }
-    }
+    const { hasServiceItem, firstServiceItem } = await insertSaleItemsAndDeductStock(db, {
+      saleId,
+      invoiceNumber,
+      businessId: payload.businessId,
+      branchId: payload.branchId,
+      userId: payload.userId,
+      preparedItems,
+    });
 
     const invoiceId = crypto.randomUUID();
     await db
@@ -427,65 +648,20 @@ export async function completeSaleAtomic(
         payload.userId
       );
 
-    const journalDebits: Array<{ accountCode: string; debitPaise: number; description?: string }> = [];
-    const existingSalePayRows = await db
-      .prepare('SELECT payment_number FROM payments WHERE business_id = ? AND payment_number LIKE ?')
-      .all<{ payment_number: string }>(payload.businessId, `PAY-${invoiceNumber}-%`);
-    const usedSalePays = existingSalePayRows.map((r) => r.payment_number);
-    for (let idx = 0; idx < payload.payments.length; idx++) {
-      const p = payload.payments[idx];
-      if (p.method === 'credit' || p.amountRupees <= 0) continue;
-      const amtPaise = toPaise(p.amountRupees);
-      const payId = crypto.randomUUID();
-      const payNum = computeNextPrefixedNumber(usedSalePays, {
-        prefix: `PAY-${invoiceNumber}-`,
-        startAt: idx + 1,
-      });
-      usedSalePays.push(payNum);
-      await db
-        .prepare(
-          `INSERT INTO payments (id, business_id, branch_id, payment_number, direction, party_type, party_id, method, bank_account_id, upi_account_id, amount_paise, reference_number, provider_status, payment_date, created_by)
-           VALUES (?, ?, ?, ?, 'in', 'customer', ?, ?, ?, ?, ?, ?, 'verified_manual', ?, ?)`
-        )
-        .run(
-          payId,
-          payload.businessId,
-          payload.branchId,
-          payNum,
-          payload.customerId,
-          p.method,
-          p.bankAccountId ?? payload.bankAccountId ?? null,
-          p.upiAccountId ?? payload.upiAccountId ?? null,
-          amtPaise,
-          p.referenceNumber ?? null,
-          saleDate,
-          payload.userId
-        );
-      await db
-        .prepare(
-          `INSERT INTO payment_allocations (id, payment_id, target_type, target_id, allocated_paise)
-           VALUES (?, ?, 'sale', ?, ?)`
-        )
-        .run(crypto.randomUUID(), payId, saleId, amtPaise);
-
-      if (['bank_transfer', 'debit_card', 'credit_card', 'cheque'].includes(p.method)) {
-        const bId = p.bankAccountId ?? payload.bankAccountId;
-        if (bId) {
-          await db
-            .prepare('UPDATE bank_accounts SET current_balance_paise = current_balance_paise + ? WHERE id = ?')
-            .run(amtPaise, bId);
-        }
-        journalDebits.push({ accountCode: '1010', debitPaise: amtPaise, description: `Payment (${p.method}) ${invoiceNumber}` });
-      } else if (['upi', 'qr'].includes(p.method)) {
-        journalDebits.push({ accountCode: '1020', debitPaise: amtPaise, description: `UPI ${invoiceNumber}` });
-      } else {
-        journalDebits.push({ accountCode: '1000', debitPaise: amtPaise, description: `Cash ${invoiceNumber}` });
-      }
-    }
-
-    if (duePaise > 0) {
-      journalDebits.push({ accountCode: '1100', debitPaise: duePaise, description: `Receivable ${invoiceNumber}` });
-    }
+    const journalDebits = await recordSalePaymentsAndJournalDebits(db, {
+      saleId,
+      invoiceNumber,
+      saleDate,
+      businessId: payload.businessId,
+      branchId: payload.branchId,
+      customerId: payload.customerId,
+      userId: payload.userId,
+      bankAccountId: payload.bankAccountId,
+      upiAccountId: payload.upiAccountId,
+      roundedTotal,
+      duePaise,
+      payments: payload.payments,
+    });
 
     if (payload.isGstInvoice && taxPaise > 0) {
       await db
@@ -622,6 +798,438 @@ export async function completeSaleAtomic(
       .run(payload.idempotencyKey, payload.businessId, JSON.stringify(result));
 
     return result;
+  });
+}
+
+export async function updateSaleAtomic(
+  db: AsyncDb,
+  payload: UpdateSalePayload
+): Promise<{
+  saleId: string;
+  invoiceNumber: string;
+  grandTotalPaise: number;
+  paidPaise: number;
+  duePaise: number;
+  paymentStatus: string;
+}> {
+  return db.transaction(async () => {
+    const existing = await db
+      .prepare('SELECT * FROM sales WHERE id = ? AND business_id = ?')
+      .get<Record<string, unknown>>(payload.saleId, payload.businessId);
+    if (!existing) throw new Error('Invoice not found');
+    if (existing.status === 'cancelled') {
+      throw new Error('Cancelled invoice cannot be edited.');
+    }
+
+    const retRow = await db
+      .prepare('SELECT COUNT(*) AS c FROM sales_returns WHERE sale_id = ? AND business_id = ?')
+      .get<{ c: number }>(payload.saleId, payload.businessId);
+    if (Number(retRow?.c || 0) > 0) {
+      throw new Error('Cannot edit an invoice that already has sales returns.');
+    }
+
+    const invoiceNumber = String(existing.invoice_number);
+    const branchId = String(existing.branch_id);
+    const oldCustomerId = String(existing.customer_id);
+    const oldDuePaise = Number(existing.due_paise || 0);
+    const oldGrandTotalPaise = Number(existing.grand_total_paise || 0);
+
+    // 1. Restore previous product stock before validating & deducting updated items
+    const oldItems = await db
+      .prepare("SELECT * FROM sale_items WHERE sale_id = ? AND item_type = 'product'")
+      .all<Record<string, unknown>>(payload.saleId);
+    for (const oi of oldItems) {
+      if (oi.item_id) {
+        await db
+          .prepare(
+            `UPDATE inventory SET qty_on_hand = qty_on_hand + ?, updated_at = datetime('now')
+             WHERE branch_id = ? AND item_type = 'product' AND item_id = ?`
+          )
+          .run(Number(oi.qty), branchId, String(oi.item_id));
+        await db
+          .prepare(
+            `INSERT INTO stock_movements (id, business_id, branch_id, item_type, item_id, movement_type, qty_delta, unit_cost_paise, reference_type, reference_id, notes, created_by)
+             VALUES (?, ?, ?, 'product', ?, 'adjustment_in', ?, ?, 'sale_edit', ?, ?, ?)`
+          )
+          .run(
+            crypto.randomUUID(),
+            payload.businessId,
+            branchId,
+            String(oi.item_id),
+            Number(oi.qty),
+            Number(oi.unit_cost_paise || 0),
+            payload.saleId,
+            `Edit restore ${invoiceNumber}`,
+            payload.userId
+          );
+      }
+    }
+
+    // 2. Recompute totals & verify stock for updated items
+    const {
+      preparedItems,
+      subtotalPaise,
+      itemDiscountPaise,
+      deliveryPaise,
+      designPaise,
+      installPaise,
+      addChargesPaise,
+      overallDiscPaise,
+      taxablePaise,
+      cgstPaise,
+      sgstPaise,
+      taxPaise,
+      roundOffPaise,
+      roundedTotal,
+      totalCogsPaise,
+      paidPaise: rawDirectPaidPaise,
+    } = await computeSaleItemsAndTotals(db, {
+      ...payload,
+      branchId,
+    });
+
+    const advAdjustRow = await db
+      .prepare(
+        "SELECT COALESCE(SUM(credit_paise), 0) AS adv_paise FROM customer_ledger WHERE business_id = ? AND reference_type = 'advance_adjust' AND reference_id = ?"
+      )
+      .get<{ adv_paise: number }>(payload.businessId, payload.saleId);
+    const advAdjustedPaise = Math.max(0, Number(advAdjustRow?.adv_paise || 0));
+
+    if (advAdjustedPaise > 0 && payload.customerId !== oldCustomerId) {
+      throw new Error('Cannot change customer on an invoice that has pre-adjusted Print Order advance.');
+    }
+    if (roundedTotal < advAdjustedPaise) {
+      throw new Error(
+        `Grand Total (₹${(roundedTotal / 100).toFixed(2)}) cannot be less than pre-adjusted Print Order advance (₹${(advAdjustedPaise / 100).toFixed(2)}).`
+      );
+    }
+
+    const maxDirectPaidBudget = Math.max(0, roundedTotal - advAdjustedPaise);
+    const directPaidPaise = Math.min(rawDirectPaidPaise, maxDirectPaidBudget);
+    const paidPaise = directPaidPaise + advAdjustedPaise;
+    const duePaise = Math.max(0, roundedTotal - paidPaise);
+    const paymentStatus = duePaise === 0 ? 'paid' : paidPaise > 0 ? 'partial' : 'unpaid';
+
+    const existingSaleDate = String(existing.sale_date || new Date().toISOString());
+    const nextSaleDate = payload.saleDate?.trim()
+      ? payload.saleDate.trim().length === 10
+        ? existingSaleDate.slice(0, 10) === payload.saleDate.trim()
+          ? existingSaleDate
+          : `${payload.saleDate.trim()}T12:00:00.000Z`
+        : payload.saleDate.trim()
+      : existingSaleDate;
+
+    // 3. Replace sale_items & deduct updated product stock
+    await db.prepare('DELETE FROM sale_items WHERE sale_id = ?').run(payload.saleId);
+    await insertSaleItemsAndDeductStock(db, {
+      saleId: payload.saleId,
+      invoiceNumber,
+      businessId: payload.businessId,
+      branchId,
+      userId: payload.userId,
+      preparedItems,
+      movementNotePrefix: 'Edited sale on',
+    });
+
+    // 4. Reverse previous payments linked exclusively to this sale, then insert updated payments
+    const oldAllocs = await db
+      .prepare(
+        `SELECT pa.id AS alloc_id, pa.payment_id, pa.allocated_paise, p.bank_account_id, p.method, p.amount_paise
+         FROM payment_allocations pa
+         JOIN payments p ON p.id = pa.payment_id
+         WHERE pa.target_type = 'sale' AND pa.target_id = ?`
+      )
+      .all<Record<string, unknown>>(payload.saleId);
+
+    for (const oa of oldAllocs) {
+      const cntRow = await db
+        .prepare('SELECT COUNT(*) AS c FROM payment_allocations WHERE payment_id = ?')
+        .get<{ c: number }>(String(oa.payment_id));
+      await db.prepare('DELETE FROM payment_allocations WHERE id = ?').run(String(oa.alloc_id));
+      if (Number(cntRow?.c || 0) <= 1) {
+        const bId = oa.bank_account_id ? String(oa.bank_account_id) : null;
+        if (bId && ['bank_transfer', 'debit_card', 'credit_card', 'cheque'].includes(String(oa.method))) {
+          await db
+            .prepare('UPDATE bank_accounts SET current_balance_paise = current_balance_paise - ? WHERE id = ?')
+            .run(Number(oa.amount_paise || 0), bId);
+        }
+        await db.prepare('DELETE FROM payments WHERE id = ?').run(String(oa.payment_id));
+      }
+    }
+
+    const journalDebits = await recordSalePaymentsAndJournalDebits(db, {
+      saleId: payload.saleId,
+      invoiceNumber,
+      saleDate: nextSaleDate,
+      businessId: payload.businessId,
+      branchId,
+      customerId: payload.customerId,
+      userId: payload.userId,
+      bankAccountId: payload.bankAccountId,
+      upiAccountId: payload.upiAccountId,
+      roundedTotal: maxDirectPaidBudget,
+      duePaise: Math.max(0, roundedTotal - directPaidPaise),
+      payments: payload.payments,
+    });
+
+    // 5. Update customer outstanding balance & post customer_ledger delta cleanly
+    const oldCust = await db
+      .prepare('SELECT outstanding_paise, name, gstin FROM customers WHERE id = ?')
+      .get<{ outstanding_paise: number; name: string; gstin: string | null }>(oldCustomerId);
+    if (!oldCust) throw new Error('Customer not found');
+    const oldCustRevertedOut = Math.max(0, Number(oldCust.outstanding_paise || 0) - oldDuePaise);
+
+    let targetCustGstin: string | null = oldCust.gstin;
+    let targetCustName = oldCust.name;
+
+    if (payload.customerId === oldCustomerId) {
+      const newCustOut = oldCustRevertedOut + duePaise;
+      await db
+        .prepare("UPDATE customers SET outstanding_paise = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(newCustOut, oldCustomerId);
+      const deltaDue = duePaise - oldDuePaise;
+      if (deltaDue !== 0 || roundedTotal !== oldGrandTotalPaise) {
+        await db
+          .prepare(
+            `INSERT INTO customer_ledger (id, business_id, customer_id, entry_date, entry_type, reference_type, reference_id, description, debit_paise, credit_paise, balance_after_paise, created_by)
+             VALUES (?, ?, ?, ?, 'adjustment', 'sale', ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            crypto.randomUUID(),
+            payload.businessId,
+            oldCustomerId,
+            new Date().toISOString(),
+            payload.saleId,
+            `Edited Invoice ${invoiceNumber}`,
+            deltaDue > 0 ? deltaDue : 0,
+            deltaDue < 0 ? Math.abs(deltaDue) : 0,
+            newCustOut,
+            payload.userId
+          );
+      }
+    } else {
+      await db
+        .prepare("UPDATE customers SET outstanding_paise = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(oldCustRevertedOut, oldCustomerId);
+      if (oldDuePaise > 0) {
+        await db
+          .prepare(
+            `INSERT INTO customer_ledger (id, business_id, customer_id, entry_date, entry_type, reference_type, reference_id, description, debit_paise, credit_paise, balance_after_paise, created_by)
+             VALUES (?, ?, ?, ?, 'adjustment', 'sale', ?, ?, 0, ?, ?, ?)`
+          )
+          .run(
+            crypto.randomUUID(),
+            payload.businessId,
+            oldCustomerId,
+            new Date().toISOString(),
+            payload.saleId,
+            `Reassigned Invoice ${invoiceNumber}`,
+            oldDuePaise,
+            oldCustRevertedOut,
+            payload.userId
+          );
+      }
+      const newCust = await db
+        .prepare('SELECT outstanding_paise, name, gstin FROM customers WHERE id = ?')
+        .get<{ outstanding_paise: number; name: string; gstin: string | null }>(payload.customerId);
+      if (!newCust) throw new Error('Selected customer not found');
+      targetCustGstin = newCust.gstin;
+      targetCustName = newCust.name;
+      const newCustOut = Number(newCust.outstanding_paise || 0) + duePaise;
+      await db
+        .prepare("UPDATE customers SET outstanding_paise = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(newCustOut, payload.customerId);
+      await db
+        .prepare(
+          `INSERT INTO customer_ledger (id, business_id, customer_id, entry_date, entry_type, reference_type, reference_id, description, debit_paise, credit_paise, balance_after_paise, created_by)
+           VALUES (?, ?, ?, ?, 'sale', 'sale', ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          crypto.randomUUID(),
+          payload.businessId,
+          payload.customerId,
+          nextSaleDate,
+          payload.saleId,
+          `Invoice ${invoiceNumber} (Edited)`,
+          roundedTotal,
+          paidPaise,
+          newCustOut,
+          payload.userId
+        );
+    }
+
+    // 6. Update sales, invoices, tax_records & synced print_orders
+    await db
+      .prepare(
+        `UPDATE sales
+         SET customer_id = ?, sale_date = ?, salesperson_name = ?,
+             is_gst_invoice = ?, tax_inclusive = ?,
+             subtotal_paise = ?, item_discount_paise = ?, overall_discount_paise = ?,
+             additional_charges_paise = ?, delivery_charge_paise = ?,
+             design_charge_paise = ?, installation_charge_paise = ?,
+             taxable_paise = ?, cgst_paise = ?, sgst_paise = ?, tax_paise = ?,
+             round_off_paise = ?, grand_total_paise = ?, cogs_paise = ?,
+             paid_paise = ?, due_paise = ?, payment_status = ?, notes = ?
+         WHERE id = ? AND business_id = ?`
+      )
+      .run(
+        payload.customerId,
+        nextSaleDate,
+        payload.salespersonName ?? payload.userName,
+        payload.isGstInvoice ? 1 : 0,
+        payload.taxInclusive ? 1 : 0,
+        subtotalPaise,
+        itemDiscountPaise,
+        overallDiscPaise,
+        addChargesPaise,
+        deliveryPaise,
+        designPaise,
+        installPaise,
+        taxablePaise,
+        cgstPaise,
+        sgstPaise,
+        taxPaise,
+        roundOffPaise,
+        roundedTotal,
+        totalCogsPaise,
+        paidPaise,
+        duePaise,
+        paymentStatus,
+        payload.notes ?? null,
+        payload.saleId,
+        payload.businessId
+      );
+
+    await db
+      .prepare('UPDATE invoices SET invoice_type = ? WHERE sale_id = ? AND business_id = ?')
+      .run(payload.isGstInvoice ? 'gst' : 'non_gst', payload.saleId, payload.businessId);
+
+    await db
+      .prepare("DELETE FROM tax_records WHERE business_id = ? AND record_type = 'output_sale' AND reference_id = ?")
+      .run(payload.businessId, payload.saleId);
+    if (payload.isGstInvoice && taxPaise > 0) {
+      await db
+        .prepare(
+          `INSERT INTO tax_records (id, business_id, branch_id, record_type, reference_id, invoice_number, party_gstin, taxable_paise, cgst_paise, sgst_paise, igst_paise, record_date)
+           VALUES (?, ?, ?, 'output_sale', ?, ?, ?, ?, ?, ?, 0, ?)`
+        )
+        .run(
+          crypto.randomUUID(),
+          payload.businessId,
+          branchId,
+          payload.saleId,
+          invoiceNumber,
+          targetCustGstin,
+          taxablePaise,
+          cgstPaise,
+          sgstPaise,
+          nextSaleDate.slice(0, 10)
+        );
+    }
+
+    // 7. Reverse any active un-reversed journal entries for this sale & post updated entry
+    const activeJournals = await db
+      .prepare(
+        `SELECT je.id
+         FROM journal_entries je
+         WHERE je.business_id = ? AND je.reference_id = ?
+           AND je.reference_type IN ('sale', 'sale_edit') AND je.is_reversal = 0
+           AND NOT EXISTS (
+             SELECT 1 FROM journal_entries rev WHERE rev.reversed_entry_id = je.id
+           )`
+      )
+      .all<{ id: string }>(payload.businessId, payload.saleId);
+
+    for (const prevJe of activeJournals) {
+      const prevLines = await db
+        .prepare(
+          `SELECT jl.debit_paise, jl.credit_paise, a.code AS account_code
+           FROM journal_lines jl
+           JOIN accounts a ON a.id = jl.account_id
+           WHERE jl.journal_entry_id = ?`
+        )
+        .all<{ debit_paise: number; credit_paise: number; account_code: string }>(prevJe.id);
+      if (prevLines.length > 0) {
+        await postJournalEntry(db, {
+          businessId: payload.businessId,
+          branchId,
+          entryDate: new Date().toISOString(),
+          referenceType: 'sale_edit',
+          referenceId: payload.saleId,
+          isReversal: true,
+          reversedEntryId: prevJe.id,
+          narration: `Reverse prior entry for Edit ${invoiceNumber}`,
+          createdBy: payload.userId,
+          lines: prevLines.map((l) => ({
+            accountCode: l.account_code,
+            debitPaise: Number(l.credit_paise || 0),
+            creditPaise: Number(l.debit_paise || 0),
+          })),
+        });
+      }
+    }
+
+    const revenueCredit = roundedTotal - taxPaise;
+    const newJournalLines: Array<{
+      accountCode: string;
+      debitPaise?: number;
+      creditPaise?: number;
+      description?: string;
+    }> = [
+      ...journalDebits,
+      { accountCode: '4000', creditPaise: revenueCredit, description: `Edited Net Sales ${invoiceNumber}` },
+    ];
+    if (taxPaise > 0) {
+      newJournalLines.push({ accountCode: '2100', creditPaise: taxPaise, description: `Edited GST ${invoiceNumber}` });
+    }
+    if (totalCogsPaise > 0) {
+      newJournalLines.push({ accountCode: '5000', debitPaise: totalCogsPaise, description: `Edited COGS ${invoiceNumber}` });
+      newJournalLines.push({ accountCode: '1200', creditPaise: totalCogsPaise, description: `Edited Inventory ${invoiceNumber}` });
+    }
+    await postJournalEntry(db, {
+      businessId: payload.businessId,
+      branchId,
+      entryDate: nextSaleDate,
+      referenceType: 'sale_edit',
+      referenceId: payload.saleId,
+      narration: `Edited Invoice ${invoiceNumber} (${targetCustName})`,
+      createdBy: payload.userId,
+      lines: newJournalLines,
+    });
+
+    // Keep linked print order financial figures in sync if this sale originated from a Print Order
+    await db
+      .prepare(
+        `UPDATE print_orders
+         SET customer_id = ?, order_amount_paise = ?, advance_paise = ?, remaining_paise = ?, updated_at = datetime('now')
+         WHERE sale_id = ? AND business_id = ?`
+      )
+      .run(payload.customerId, roundedTotal, paidPaise, duePaise, payload.saleId, payload.businessId);
+
+    await logAudit(db, {
+      businessId: payload.businessId,
+      userId: payload.userId,
+      userName: payload.userName,
+      action: 'EDIT_INVOICE',
+      entityType: 'sale',
+      entityId: payload.saleId,
+      details: {
+        invoiceNumber,
+        oldGrandTotalPaise,
+        grandTotalPaise: roundedTotal,
+        paidPaise,
+        duePaise,
+      },
+    });
+
+    return {
+      saleId: payload.saleId,
+      invoiceNumber,
+      grandTotalPaise: roundedTotal,
+      paidPaise,
+      duePaise,
+      paymentStatus,
+    };
   });
 }
 

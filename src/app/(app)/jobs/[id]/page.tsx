@@ -13,7 +13,7 @@ import { useApp } from '@/components/providers/AppProvider';
 import { QrCodeImage } from '@/components/common/QrCodeCanvas';
 import { PrintHubLogo } from '@/components/brand/PrintHubLogo';
 import { PrintPreviewModal } from '@/components/invoice/PrintPreviewModal';
-import { Badge, Button, Card, Label, NumericInput, PageHeader, Select } from '@/components/ui/primitives';
+import { Badge, Button, Card, PageHeader } from '@/components/ui/primitives';
 
 export default function JobCardPage() {
   const params = useParams<{ id: string }>();
@@ -25,10 +25,6 @@ export default function JobCardPage() {
   const [sharing, setSharing] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [format, setFormat] = useState<'a4' | 'a5'>('a5');
-  const [rawMats, setRawMats] = useState<Array<Record<string, unknown>>>([]);
-  const [rmId, setRmId] = useState('');
-  const [qtyUsed, setQtyUsed] = useState(48);
-  const [wastageQty, setWastageQty] = useState(2);
 
   const load = () => {
     setLoading(true);
@@ -48,13 +44,6 @@ export default function JobCardPage() {
   };
   useEffect(() => {
     load();
-    fetch('/api/raw-materials')
-      .then((r) => (r.ok ? r.json() : { rawMaterials: [] }))
-      .then((d) => {
-        setRawMats(d.rawMaterials || []);
-        if (d.rawMaterials?.[0]) setRmId(String(d.rawMaterials[0].id));
-      })
-      .catch(() => {});
   }, [params.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading && !data?.order) return <div className="py-12 text-center text-sm text-ink-subtle">Loading job card...</div>;
@@ -135,20 +124,7 @@ export default function JobCardPage() {
     );
   }
   const o = data.order as Record<string, unknown>;
-  const consumptions = (data.consumptions as Array<Record<string, unknown>>) || [];
   const orderItems = parseOrderItemsFromRecord(o);
-
-  const handleConsume = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const res = await fetch(`/api/orders/${params.id}`, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ consumeMaterialId: rmId, qtyUsed, wastageQty }),
-    });
-    const d = await res.json();
-    if (!res.ok) return toast({ title: d.error, tone: 'error' });
-    toast({ title: 'Raw material deducted from roll/stock!', tone: 'success' });
-    load();
-  };
 
   const handleWhatsAppJob = async () => {
     if (!jobCardRef.current) return;
@@ -247,7 +223,7 @@ export default function JobCardPage() {
       <div className="no-print">
         <PageHeader
           title={`Job Card ${o.job_card_number || o.order_number}`}
-          subtitle="Printable shop-floor production card with QR tracking & raw material deduction"
+          subtitle="Printable shop-floor production card with QR tracking"
           actions={
             <>
               <Link href="/orders"><Button variant="outline" size="sm"><ArrowLeft className="h-3.5 w-3.5" /> Print Orders</Button></Link>
@@ -277,27 +253,6 @@ export default function JobCardPage() {
       <div className="rounded-2xl bg-slate-100 dark:bg-slate-200/95 p-3 sm:p-6 print:bg-white print:p-0 print:rounded-none max-w-3xl">
         {renderJobCardSheet(true)}
       </div>
-
-      {/* Raw Material Deduction */}
-      <Card className="p-5 max-w-2xl no-print">
-        <h3 className="font-display font-bold text-base mb-3">Consume Raw Material for This Job</h3>
-        <form onSubmit={handleConsume} className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-          <div className="sm:col-span-2"><Label>Roll / Material</Label><Select value={rmId} onChange={(e) => setRmId(e.target.value)}>{rawMats.map((rm) => <option key={String(rm.id)} value={String(rm.id)}>{String(rm.name)} ({Number(rm.current_qty)} {String(rm.unit)})</option>)}</Select></div>
-          <div><Label>Qty Used</Label><NumericInput min={0} value={qtyUsed} onValueChange={setQtyUsed} /></div>
-          <div><Label>Wastage</Label><NumericInput min={0} value={wastageQty} onValueChange={setWastageQty} /></div>
-          <Button type="submit" className="sm:col-span-4">Deduct Material Stock</Button>
-        </form>
-        {consumptions.length > 0 && (
-          <div className="mt-4 pt-3 border-t border-surface-border space-y-1.5 text-xs">
-            {consumptions.map((c) => (
-              <div key={String(c.id)} className="flex justify-between">
-                <span>{String(c.material_name)}</span>
-                <span className="font-mono">Used: {Number(c.qty_used)} · Waste: {Number(c.wastage_qty)} · Cost: {formatINR(Number(c.cost_paise))}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
 
       <PrintPreviewModal
         open={previewOpen}

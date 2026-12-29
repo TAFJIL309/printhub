@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, Download, Eye, Image as ImageIcon, MessageCircle, Printer } from 'lucide-react';
+import { ArrowLeft, Download, Eye, Image as ImageIcon, MessageCircle, Pencil, Printer } from 'lucide-react';
 import {
   InvoiceTemplate,
   type InvoiceTemplateFormat,
@@ -18,7 +18,7 @@ import { Button, Card, PageHeader } from '@/components/ui/primitives';
 
 export default function InvoiceDetailPage() {
   const params = useParams<{ id: string }>();
-  const { toast } = useApp();
+  const { toast, hasPerm } = useApp();
   const sheetRef = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -166,6 +166,11 @@ export default function InvoiceDetailPage() {
               <Link href="/invoices">
                 <Button variant="outline" size="sm"><ArrowLeft className="h-3.5 w-3.5" /> Back</Button>
               </Link>
+              {hasPerm('edit_bills') && sale.status !== 'cancelled' && (
+                <Link href={`/invoices/${String(sale.id)}/edit`}>
+                  <Button variant="outline" size="sm"><Pencil className="h-3.5 w-3.5 text-electric-blue" /> Edit</Button>
+                </Link>
+              )}
               <Button variant="outline" size="sm" onClick={handlePhoto} disabled={exporting}>
                 <ImageIcon className="h-3.5 w-3.5 text-magenta" /> Photo (PNG)
               </Button>

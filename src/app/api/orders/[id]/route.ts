@@ -3,6 +3,13 @@ import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
 import { getAsyncDb } from '@/lib/db/adapter';
 import { logAudit } from '@/lib/db/transactions';
+import {
+  normalizeOrderSubmission,
+  recordOrderAdvancePayments,
+  resolveOrCreateOrderCustomer,
+} from '@/lib/db/print-orders';
+import { toPaise } from '@/lib/format';
+import { printOrderSchema } from '@/lib/validation';
 import { getErrorMessage, isUuid } from '@/lib/http';
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
@@ -47,7 +54,8 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   if (auth.error) return auth.error;
   const { id } = await context.params;
   if (!isUuid(id)) return NextResponse.json({ error: 'Order not found' }, { status: 404 });
-  const body = (await req.json()) as {
+  const body = (await req.json()) as Record<string, unknown> & {
+    action?: string;
     status?: string;
     customerApproved?: boolean;
     consumeMaterialId?: string;
@@ -58,6 +66,112 @@ export async function PATCH(req: Request, context: { params: Promise<{ id: strin
   const db = getAsyncDb(auth.user.workspaceMode);
 
   try {
+    if (body.action === 'edit' || body.serviceType !== undefined || Array.isArray(body.items)) {
+      const parsed = printOrderSchema.safeParse(body);
+      if (!parsed.success) {
+        return NextResponse.json({ error: parsed.error.issues[0]?.message || 'Invalid order data' }, { status: 400 });
+      }
+      const d = parsed.data;
+      const editResult = await db.transaction(async () => {
+        const existing = await db
+          .prepare('SELECT * FROM print_orders WHERE id = ? AND business_id = ?')
+          .get<Record<string, unknown>>(id, auth.user.businessId);
+        if (!existing) throw new Error('Order not found');
+
+        const { customerId, customerName, customerMobile, customerCreated } =
+          await resolveOrCreateOrderCustomer(db, {
+            businessId: auth.user.businessId,
+            customerId: d.customerId,
+            customerName: d.customerName,
+            customerMobile: d.customerMobile,
+            customerAddress: d.customerAddress,
+          });
+
+        const norm = normalizeOrderSubmission(d);
+        const orderNumber = String(existing.order_number);
+        const branchId = String(existing.branch_id);
+
+        let advPaise = Math.min(norm.amtPaise, Number(existing.advance_paise || 0));
+        if (!existing.sale_id) {
+          const splitPays = (d.advancePayments || []).filter((p) => Number(p.amountRupees) > 0);
+          const rawAdvPaise =
+            splitPays.length > 0
+              ? splitPays.reduce((sum, p) => sum + toPaise(p.amountRupees), 0)
+              : toPaise(d.advanceRupees);
+          advPaise = Math.min(norm.amtPaise, rawAdvPaise);
+
+          await db
+            .prepare('DELETE FROM payments WHERE business_id = ? AND (payment_number = ? OR payment_number LIKE ?)')
+            .run(auth.user.businessId, `ADV-${orderNumber}`, `ADV-${orderNumber}-%`);
+
+          if (splitPays.length > 0 || advPaise > 0) {
+            await recordOrderAdvancePayments(db, {
+              businessId: auth.user.businessId,
+              branchId,
+              customerId,
+              orderNumber,
+              userId: auth.user.userId,
+              advPaise,
+              advanceMethod: d.advanceMethod,
+              splitPays,
+            });
+          }
+        }
+        const remPaise = Math.max(0, norm.amtPaise - advPaise);
+
+        await db
+          .prepare(
+            `UPDATE print_orders
+             SET customer_id = ?, service_id = ?, service_type = ?, dimensions = ?,
+                 width_ft = ?, height_ft = ?, qty = ?, delivery_date = ?, delivery_time = ?,
+                 priority = ?, material = ?, instructions = ?, order_amount_paise = ?,
+                 advance_paise = ?, remaining_paise = ?, items_json = ?, updated_at = datetime('now')
+             WHERE id = ? AND business_id = ?`
+          )
+          .run(
+            existing.sale_id ? String(existing.customer_id) : customerId,
+            norm.finalServiceId,
+            norm.finalServiceType,
+            norm.finalDimensions || null,
+            norm.finalWidthFt,
+            norm.finalHeightFt,
+            norm.finalQty,
+            d.deliveryDate || null,
+            d.deliveryTime || null,
+            d.priority,
+            norm.finalMaterial,
+            d.instructions || null,
+            norm.amtPaise,
+            advPaise,
+            remPaise,
+            norm.itemsJson,
+            id,
+            auth.user.businessId
+          );
+
+        await logAudit(db, {
+          businessId: auth.user.businessId,
+          userId: auth.user.userId,
+          userName: auth.user.name,
+          action: 'EDIT_PRINT_ORDER',
+          entityType: 'print_order',
+          entityId: id,
+          details: { orderNumber, serviceType: norm.finalServiceType, amtPaise: norm.amtPaise, advPaise },
+        });
+
+        return {
+          orderId: id,
+          orderNumber,
+          customerId,
+          customerName,
+          customerMobile,
+          customerCreated,
+          linkedSaleId: existing.sale_id ? String(existing.sale_id) : null,
+        };
+      });
+      return NextResponse.json({ ok: true, ...editResult });
+    }
+
     await db.transaction(async () => {
       if (body.status) {
         await db

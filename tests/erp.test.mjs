@@ -12,7 +12,8 @@ const { toPaise, fromPaise, formatINR, calculateFlexQuote, amountInIndianWords }
 const { getDb } = await import('../src/lib/db/index.ts');
 const { wrapSqliteAsAsync } = await import('../src/lib/db/adapter.ts');
 const { translateSqliteToPostgres } = await import('../src/lib/db/postgres.ts');
-const { completeSaleAtomic, receivePurchaseAtomic, processSalesReturnAtomic } = await import('../src/lib/db/transactions.ts');
+const { completeSaleAtomic, updateSaleAtomic, receivePurchaseAtomic, processSalesReturnAtomic } = await import('../src/lib/db/transactions.ts');
+const { normalizeOrderSubmission } = await import('../src/lib/db/print-orders.ts');
 const { deleteCustomerSafe } = await import('../src/lib/db/customer-delete.ts');
 const { resetErpDatabase } = await import('../src/lib/db/full-reset.ts');
 const { getBalanceSheet, getTrialBalance, getProfitAndLoss } = await import('../src/lib/db/accounting.ts');
@@ -651,4 +652,94 @@ test('Multi-item Flex/Print Order helpers and 5-item invoice conversion compute 
   assert.equal(saleRes.grandTotalPaise, 1084000);
   const lineCount = rawDb.prepare('SELECT COUNT(*) AS c FROM sale_items WHERE sale_id = ?').get(saleRes.saleId).c;
   assert.equal(lineCount, 5);
+});
+
+test('updateSaleAtomic edits invoice items, restores/re-deducts stock, syncs khata & keeps Trial Balance balanced', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+
+  const custId = 'test-cust-edit-inv-01';
+  const prodId = 'test-prod-edit-inv-01';
+  rawDb.prepare("INSERT INTO customers (id, business_id, customer_code, name, mobile, category) VALUES (?, 'demo-biz-0001', 'CUST-ED1', 'Edit Invoice Client', '9999888877', 'retail')").run(custId);
+  rawDb.prepare("INSERT INTO products (id, business_id, sku, name, purchase_price_paise, cost_price_paise, mrp_paise, selling_price_paise, unit) VALUES (?, 'demo-biz-0001', 'SKU-ED1', 'Standee Frame', 6000, 6000, 12000, 10000, 'pcs')").run(prodId);
+  rawDb.prepare("INSERT INTO inventory (id, business_id, branch_id, item_type, item_id, qty_on_hand, avg_cost_paise) VALUES ('test-inv-ed1', 'demo-biz-0001', 'demo-br-barhi', 'product', ?, 10, 6000)").run(prodId);
+
+  const initial = await completeSaleAtomic(db, {
+    businessId: 'demo-biz-0001',
+    branchId: 'demo-br-barhi',
+    customerId: custId,
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isGstInvoice: false,
+    taxInclusive: false,
+    overallDiscountRupees: 0,
+    overallDiscountPercent: 0,
+    deliveryChargeRupees: 0,
+    designChargeRupees: 0,
+    installationChargeRupees: 0,
+    additionalChargesRupees: 0,
+    applyRoundOff: true,
+    idempotencyKey: 'test-edit-inv-init-001',
+    createPrintJob: false,
+    items: [
+      { itemType: 'service', itemName: 'Flex Banner Printing', widthFt: 6, heightFt: 4, areaSqFt: 24, qty: 1, unitPriceRupees: 15 },
+      { itemType: 'product', itemId: prodId, itemName: 'Standee Frame', qty: 4, unitPriceRupees: 100 },
+    ],
+    payments: [{ method: 'cash', amountRupees: 200 }],
+  });
+
+  assert.equal(initial.grandTotalPaise, 76000);
+  assert.equal(initial.duePaise, 56000);
+  assert.equal(rawDb.prepare("SELECT qty_on_hand FROM inventory WHERE id = 'test-inv-ed1'").get().qty_on_hand, 6);
+  assert.equal(rawDb.prepare('SELECT outstanding_paise FROM customers WHERE id = ?').get(custId).outstanding_paise, 56000);
+
+  // Edit invoice: increase Standee qty 4 -> 7 (exceeds current 6, requires restoring 4 first!) + resize Flex to 10x5 @ ₹20 = ₹1000
+  const edited = await updateSaleAtomic(db, {
+    saleId: initial.saleId,
+    businessId: 'demo-biz-0001',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    customerId: custId,
+    isGstInvoice: false,
+    taxInclusive: false,
+    overallDiscountRupees: 0,
+    overallDiscountPercent: 0,
+    deliveryChargeRupees: 0,
+    designChargeRupees: 0,
+    installationChargeRupees: 0,
+    additionalChargesRupees: 0,
+    applyRoundOff: true,
+    notes: 'Edited size & standee qty',
+    items: [
+      { itemType: 'service', itemName: 'Flex Banner Printing', widthFt: 10, heightFt: 5, areaSqFt: 50, qty: 1, unitPriceRupees: 20 },
+      { itemType: 'product', itemId: prodId, itemName: 'Standee Frame', qty: 7, unitPriceRupees: 100 },
+    ],
+    payments: [{ method: 'upi', amountRupees: 1000 }],
+  });
+
+  assert.equal(edited.grandTotalPaise, 170000);
+  assert.equal(edited.paidPaise, 100000);
+  assert.equal(edited.duePaise, 70000);
+  assert.equal(edited.paymentStatus, 'partial');
+  assert.equal(rawDb.prepare("SELECT qty_on_hand FROM inventory WHERE id = 'test-inv-ed1'").get().qty_on_hand, 3);
+  assert.equal(rawDb.prepare('SELECT outstanding_paise FROM customers WHERE id = ?').get(custId).outstanding_paise, 70000);
+  assert.equal(rawDb.prepare('SELECT COUNT(*) AS c FROM sale_items WHERE sale_id = ?').get(initial.saleId).c, 2);
+
+  const tb = await getTrialBalance(db, 'demo-biz-0001');
+  assert.equal(tb.totalDebitPaise, tb.totalCreditPaise, 'Trial balance must remain balanced after editing invoice');
+
+  // Verify normalizeOrderSubmission supports Semi / Custom Print Quality across multiple flex items
+  const norm = normalizeOrderSubmission({
+    serviceType: 'Flex Banner Printing',
+    qty: 1,
+    orderAmountRupees: 0,
+    items: [
+      { serviceType: 'Flex Banner Printing', printQuality: 'Semi', widthFt: 5, heightFt: 3, qty: 2, ratePerUnit: 12, isAreaMode: true, designChargeRupees: 0, extraChargeRupees: 0 },
+      { serviceType: 'Vinyl Printing', printQuality: 'Semi', widthFt: 4, heightFt: 2, qty: 1, ratePerUnit: 35, isAreaMode: true, designChargeRupees: 40, extraChargeRupees: 0 },
+    ],
+  });
+  // 30*12 + (8*35 + 40) = 360 + 320 = 680 -> 68000 paise
+  assert.equal(norm.amtPaise, 68000);
+  assert.equal(norm.finalQty, 3);
+  assert.match(norm.itemsJson || '', /"printQuality":"Semi"/);
 });

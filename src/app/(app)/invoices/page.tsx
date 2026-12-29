@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Download, Eye, MessageCircle, Plus, Search, Trash2 } from 'lucide-react';
+import { Download, Eye, MessageCircle, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { formatDateTimeIST, formatINR } from '@/lib/format';
 import { downloadCsv, downloadExcel, downloadPdfTable } from '@/lib/export';
 import { buildInvoicePdfBlob } from '@/lib/invoice-export';
@@ -195,6 +195,13 @@ export default function InvoicesPage() {
                       >
                         <MessageCircle className="h-3.5 w-3.5 text-emerald-green" />
                       </Button>
+                      {hasPerm('edit_bills') && inv.status !== 'cancelled' && (
+                        <Link href={`/invoices/${inv.id}/edit`}>
+                          <Button size="sm" variant="outline" title="Edit Invoice">
+                            <Pencil className="h-3.5 w-3.5" /> Edit
+                          </Button>
+                        </Link>
+                      )}
                       <Link href={`/invoices/${inv.id}`}>
                         <Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> View</Button>
                       </Link>
@@ -238,6 +245,13 @@ export default function InvoicesPage() {
                   >
                     <MessageCircle className="h-3.5 w-3.5 text-emerald-green" />
                   </Button>
+                  {hasPerm('edit_bills') && inv.status !== 'cancelled' && (
+                    <Link href={`/invoices/${inv.id}/edit`}>
+                      <Button size="sm" variant="outline" title="Edit Invoice">
+                        <Pencil className="h-3.5 w-3.5" /> Edit
+                      </Button>
+                    </Link>
+                  )}
                   <Link href={`/invoices/${inv.id}`}><Button size="sm" variant="outline"><Eye className="h-3.5 w-3.5" /> View</Button></Link>
                   {hasPerm('cancel_bills') && inv.status === 'completed' && (
                     <Button size="icon" variant="ghost" className="text-danger h-8 w-8" onClick={() => openCancelModal(String(inv.id), String(inv.invoice_number))}>
