@@ -19,6 +19,7 @@ const { resetErpDatabase } = await import('../src/lib/db/full-reset.ts');
 const { getBalanceSheet, getTrialBalance, getProfitAndLoss } = await import('../src/lib/db/accounting.ts');
 const { answerBusinessQuery } = await import('../src/lib/ai-engine.ts');
 const { analyzeShopAutopilot } = await import('../src/lib/autopilot.ts');
+const { applyMarkupFromCost, applyPercentAdjustment, computeMarginPercent } = await import('../src/lib/price-markup.ts');
 const {
   computePrintOrderItemArea,
   computePrintOrderItemTotal,
@@ -784,4 +785,17 @@ test('analyzeShopAutopilot detects unbilled ready orders, overdue orders, udhaar
 
   const overdueDec = report.decisions.find((d) => d.category === 'overdue_order');
   assert.equal(overdueDec.items[0].actionType, 'convert_to_bill', 'Ready unbilled overdue order recommends Convert -> Bill');
+});
+
+test('Price markup helpers calculate 5%, 10%, 20%, custom % and live margin accurately', () => {
+  assert.equal(applyMarkupFromCost(190, 5), 199.5);
+  assert.equal(applyMarkupFromCost(190, 10), 209);
+  assert.equal(applyMarkupFromCost(190, 20), 228);
+  assert.equal(applyMarkupFromCost(75, 20), 90);
+  assert.equal(applyMarkupFromCost(0, 20), 0);
+  assert.equal(applyPercentAdjustment(200, 10), 220);
+  assert.equal(applyPercentAdjustment(200, -10), 180);
+  assert.equal(computeMarginPercent(190, 228), 20);
+  assert.equal(computeMarginPercent(190, 199.5), 5);
+  assert.equal(computeMarginPercent(0, 100), 0);
 });

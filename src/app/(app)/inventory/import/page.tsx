@@ -20,10 +20,12 @@ import {
   type ExtractedProductRow,
 } from '@/lib/document-parser';
 import { formatINR, todayISOIST } from '@/lib/format';
+import { applyMarkupFromCost, applyPercentAdjustment } from '@/lib/price-markup';
 import { optimizeImageForUpload } from '@/lib/image-optimize';
 import { preprocessImageForOcr } from '@/lib/image-preprocess';
 import { extractPdfOnClient, renderPdfPagesToImages } from '@/lib/pdf-client-extract';
 import { useApp } from '@/components/providers/AppProvider';
+import { BulkPercentRateBar, PRESET_MARGIN_PERCENTS, RowPercentCell } from '@/components/inventory/RatePercentControl';
 import { Badge, Button, Card, Input, Label, NumericInput, PageHeader, Select, Textarea } from '@/components/ui/primitives';
 
 interface SupplierOption {
@@ -65,6 +67,8 @@ export default function PhotoPdfImportPage() {
   const [purchaseDate, setPurchaseDate] = useState(todayISOIST());
   const [paidRupees, setPaidRupees] = useState(0);
   const [paymentMode, setPaymentMode] = useState('credit');
+  const [rateMode, setRateMode] = useState<'cost_markup' | 'selling_delta'>('cost_markup');
+  const [syncMrp, setSyncMrp] = useState(true);
 
   const [lastSaved, setLastSaved] = useState<{
     kind: 'purchase' | 'inventory';
@@ -582,6 +586,47 @@ export default function PhotoPdfImportPage() {
     toast({ title: `Parsed ${billData.items.length} item(s) + bill details!`, tone: 'success' });
   };
 
+  const applyPercentToRowObj = (
+    r: ExtractedProductRow,
+    pct: number,
+    modeOverride?: 'cost_markup' | 'selling_delta'
+  ): ExtractedProductRow => {
+    const activeMode = modeOverride ?? rateMode;
+    const useCost = activeMode === 'cost_markup' && r.purchasePrice > 0;
+    const nextSell = useCost
+      ? applyMarkupFromCost(r.purchasePrice, pct)
+      : applyPercentAdjustment(r.sellingPrice || r.purchasePrice, pct);
+    const nextMrp = syncMrp
+      ? nextSell
+      : r.mrp > 0
+      ? Math.max(r.mrp, nextSell)
+      : nextSell;
+    return {
+      ...r,
+      sellingPrice: nextSell,
+      mrp: nextMrp,
+    };
+  };
+
+  const applyImportRowPercent = (idx: number, pct: number) => {
+    setRows((prev) => prev.map((r, i) => (i === idx ? applyPercentToRowObj(r, pct) : r)));
+  };
+
+  const applyImportBulkPercent = (pct: number) => {
+    const targetCount = activeRows.length;
+    if (targetCount === 0) {
+      return toast({ title: 'Kam se kam 1 item Add state me select rakhein.', tone: 'warning' });
+    }
+    setRows((prev) =>
+      prev.map((r, i) => ((rowActions[i] || 'add') !== 'skip' ? applyPercentToRowObj(r, pct) : r))
+    );
+    toast({
+      title: `${targetCount} item(s) ka Selling Rate ${pct > 0 ? '+' : ''}${pct}% adjust ho gaya!`,
+      description: 'Live Bill Profit & Margin update ho gaya hai.',
+      tone: 'success',
+    });
+  };
+
   const estimatedSubtotal = activeRows.reduce((s, r) => s + r.qty * r.purchasePrice, 0);
   const estimatedGst = activeRows.reduce((s, r) => s + r.qty * r.purchasePrice * ((r.gstRate || 0) / 100), 0);
   const estimatedTotal = estimatedSubtotal + estimatedGst;
@@ -607,8 +652,8 @@ export default function PhotoPdfImportPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <Link href="/inventory/bulk" className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-[8px] border border-surface-border bg-surface-card hover:border-ink-subtle/50 transition-colors">
           <div>
-            <div className="text-xs font-semibold text-ink">1. Bulk Stock Update</div>
-            <div className="text-[11px] text-ink-subtle">Edit stock, prices &amp; photos in bulk</div>
+            <div className="text-xs font-semibold text-ink">1. Bulk Stock &amp; % Rate Editor</div>
+            <div className="text-[11px] text-ink-subtle">Edit stock, 5/10/20% rates &amp; photos in bulk</div>
           </div>
           <Badge tone="slate">Switch</Badge>
         </Link>
@@ -942,21 +987,32 @@ export default function PhotoPdfImportPage() {
             </div>
           </div>
 
-          <div className="hidden md:block overflow-x-auto">
+          <BulkPercentRateBar
+            targetLabel={`${activeRows.length} selected items`}
+            mode={rateMode}
+            onModeChange={setRateMode}
+            canUseCostMode
+            syncMrp={syncMrp}
+            onSyncMrpChange={setSyncMrp}
+            onApplyPercent={applyImportBulkPercent}
+          />
+
+          <div className="hidden xl:block overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-surface-low border-b border-surface-border uppercase text-ink-subtle">
                 <tr>
-                  <th className="py-2.5 px-2 text-left">Action</th>
-                  <th className="py-2.5 px-2 text-left">SKU</th>
-                  <th className="py-2.5 px-2 text-left">Product Name *</th>
-                  <th className="py-2.5 px-2 text-left">HSN</th>
-                  <th className="py-2.5 px-2 text-right">Qty</th>
-                  <th className="py-2.5 px-2 text-left">Unit</th>
-                  <th className="py-2.5 px-2 text-right">Purchase ₹</th>
-                  <th className="py-2.5 px-2 text-right">Selling ₹</th>
-                  <th className="py-2.5 px-2 text-right">MRP ₹</th>
-                  <th className="py-2.5 px-2 text-center">GST%</th>
-                  <th className="py-2.5 px-2"></th>
+                  <th className="py-2.5 px-1.5 text-left">Action</th>
+                  <th className="py-2.5 px-1.5 text-left">SKU</th>
+                  <th className="py-2.5 px-1.5 text-left">Product Name *</th>
+                  <th className="py-2.5 px-1.5 text-left">HSN</th>
+                  <th className="py-2.5 px-1.5 text-right">Qty</th>
+                  <th className="py-2.5 px-1.5 text-left">Unit</th>
+                  <th className="py-2.5 px-1.5 text-right whitespace-nowrap">Purchase ₹</th>
+                  <th className="py-2.5 px-1.5 text-center whitespace-nowrap">Rate % (5/10/20)</th>
+                  <th className="py-2.5 px-1.5 text-right whitespace-nowrap">Selling ₹</th>
+                  <th className="py-2.5 px-1.5 text-right whitespace-nowrap">MRP ₹</th>
+                  <th className="py-2.5 px-1.5 text-center">GST%</th>
+                  <th className="py-2.5 px-1"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
@@ -983,9 +1039,9 @@ export default function PhotoPdfImportPage() {
                           </button>
                         </div>
                       </td>
-                      <td className="py-2 px-1"><Input className="h-8 text-xs font-mono w-24" value={r.sku} onChange={(e) => { const n = [...rows]; n[idx].sku = e.target.value; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><Input className="h-8 text-[11px] font-mono w-20 px-1.5" value={r.sku} onChange={(e) => { const n = [...rows]; n[idx].sku = e.target.value; setRows(n); }} /></td>
                       <td className="py-2 px-1">
-                        <Input className="h-8 text-xs min-w-[175px]" value={r.name} onChange={(e) => { const n = [...rows]; n[idx].name = e.target.value; setRows(n); }} />
+                        <Input className="h-8 text-xs min-w-[140px]" value={r.name} onChange={(e) => { const n = [...rows]; n[idx].name = e.target.value; setRows(n); }} />
                         <div className="flex flex-wrap items-center gap-1.5 mt-0.5 pl-1">
                           {existing ? (
                             <span className="text-[10px] font-bold text-amber-700 dark:text-amber-300">
@@ -997,13 +1053,21 @@ export default function PhotoPdfImportPage() {
                           {r.category && <span className="text-[10px] text-ink-subtle">· {r.category}</span>}
                         </div>
                       </td>
-                      <td className="py-2 px-1"><Input className="h-8 text-xs font-mono w-20" placeholder="HSN" value={r.hsnCode || ''} onChange={(e) => { const n = [...rows]; n[idx].hsnCode = e.target.value; setRows(n); }} /></td>
-                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-16 text-right" value={r.qty} onValueChange={(v) => { const n = [...rows]; n[idx].qty = v; setRows(n); }} /></td>
-                      <td className="py-2 px-1"><Input className="h-8 text-xs w-14" value={r.unit} onChange={(e) => { const n = [...rows]; n[idx].unit = e.target.value; setRows(n); }} /></td>
-                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-20 text-right" value={r.purchasePrice} onValueChange={(v) => { const n = [...rows]; n[idx].purchasePrice = v; setRows(n); }} /></td>
-                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-20 text-right" value={r.sellingPrice} onValueChange={(v) => { const n = [...rows]; n[idx].sellingPrice = v; setRows(n); }} /></td>
-                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-20 text-right" value={r.mrp} onValueChange={(v) => { const n = [...rows]; n[idx].mrp = v; setRows(n); }} /></td>
-                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-12 text-center" value={r.gstRate} onValueChange={(v) => { const n = [...rows]; n[idx].gstRate = v; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><Input className="h-8 text-[11px] font-mono w-16 px-1.5" placeholder="HSN" value={r.hsnCode || ''} onChange={(e) => { const n = [...rows]; n[idx].hsnCode = e.target.value; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-14 text-right px-1.5" value={r.qty} onValueChange={(v) => { const n = [...rows]; n[idx].qty = v; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><Input className="h-8 text-xs w-12 px-1.5" value={r.unit} onChange={(e) => { const n = [...rows]; n[idx].unit = e.target.value; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-16 text-right px-1.5" value={r.purchasePrice} onValueChange={(v) => { const n = [...rows]; n[idx].purchasePrice = v; setRows(n); }} /></td>
+                      <td className="py-2 px-1 text-center">
+                        <RowPercentCell
+                          costPrice={r.purchasePrice}
+                          sellingPrice={r.sellingPrice}
+                          useCostBase={rateMode === 'cost_markup'}
+                          onSelectPercent={(pct) => applyImportRowPercent(idx, pct)}
+                        />
+                      </td>
+                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-16 text-right px-1.5 font-semibold" value={r.sellingPrice} onValueChange={(v) => { const n = [...rows]; n[idx].sellingPrice = v; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-16 text-right px-1.5" value={r.mrp} onValueChange={(v) => { const n = [...rows]; n[idx].mrp = v; setRows(n); }} /></td>
+                      <td className="py-2 px-1"><NumericInput min={0} className="h-8 text-xs w-11 text-center px-1" value={r.gstRate} onValueChange={(v) => { const n = [...rows]; n[idx].gstRate = v; setRows(n); }} /></td>
                       <td className="py-2 px-1 text-right"><Button size="icon" variant="ghost" onClick={() => removeRow(idx)}><Trash2 className="h-3.5 w-3.5 text-danger" /></Button></td>
                     </tr>
                   );
@@ -1012,7 +1076,7 @@ export default function PhotoPdfImportPage() {
             </table>
           </div>
 
-          <div className="md:hidden space-y-3">
+          <div className="xl:hidden space-y-3">
             {rows.map((r, idx) => {
               const existing = findExistingMatch(r);
               const skipped = (rowActions[idx] || 'add') === 'skip';
@@ -1047,10 +1111,26 @@ export default function PhotoPdfImportPage() {
                     <Input className="h-9 text-xs flex-1" placeholder="Product Name" value={r.name} onChange={(e) => { const n = [...rows]; n[idx].name = e.target.value; setRows(n); }} />
                     <Button size="icon" variant="ghost" onClick={() => removeRow(idx)}><Trash2 className="h-4 w-4 text-danger" /></Button>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-4 gap-2">
                     <NumericInput min={0} className="h-9 text-xs" placeholder="Qty" value={r.qty} onValueChange={(v) => { const n = [...rows]; n[idx].qty = v; setRows(n); }} />
                     <NumericInput min={0} className="h-9 text-xs" placeholder="Cost ₹" value={r.purchasePrice} onValueChange={(v) => { const n = [...rows]; n[idx].purchasePrice = v; setRows(n); }} />
                     <NumericInput min={0} className="h-9 text-xs" placeholder="Sell ₹" value={r.sellingPrice} onValueChange={(v) => { const n = [...rows]; n[idx].sellingPrice = v; setRows(n); }} />
+                    <NumericInput min={0} className="h-9 text-xs" placeholder="MRP ₹" value={r.mrp} onValueChange={(v) => { const n = [...rows]; n[idx].mrp = v; setRows(n); }} />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-border">
+                    <span className="text-[11px] text-ink-subtle font-medium">Rate %:</span>
+                    <div className="flex flex-wrap gap-1">
+                      {PRESET_MARGIN_PERCENTS.map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => applyImportRowPercent(idx, pct)}
+                          className="px-2.5 py-1 rounded-lg border border-electric-blue/35 text-electric-blue font-mono font-bold text-[11px] hover:bg-electric-blue/10"
+                        >
+                          +{pct}%
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               );

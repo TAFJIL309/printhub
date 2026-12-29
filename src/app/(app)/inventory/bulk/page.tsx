@@ -14,9 +14,11 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { formatINR } from '@/lib/format';
+import { applyMarkupFromCost, applyPercentAdjustment } from '@/lib/price-markup';
 import { downloadCsv, downloadExcel, downloadPdfTable } from '@/lib/export';
 import { optimizeImageForUpload } from '@/lib/image-optimize';
 import { useApp } from '@/components/providers/AppProvider';
+import { BulkPercentRateBar, PRESET_MARGIN_PERCENTS, RowPercentCell } from '@/components/inventory/RatePercentControl';
 import { Badge, Button, Card, Input, NumericInput, PageHeader } from '@/components/ui/primitives';
 
 interface EditableRow {
@@ -25,6 +27,7 @@ interface EditableRow {
   name: string;
   unit: string;
   image_url: string | null;
+  purchasePriceRupees: number;
   origStock: number;
   stockQty: number;
   sellingPriceRupees: number;
@@ -47,6 +50,9 @@ export default function BulkStockUpdatePage() {
   const [reason, setReason] = useState('Bulk stock & price update');
   const [saving, setSaving] = useState(false);
   const [uploadingId, setUploadingId] = useState<string | null>(null);
+  const [canSeeCost, setCanSeeCost] = useState(true);
+  const [rateMode, setRateMode] = useState<'cost_markup' | 'selling_delta'>('cost_markup');
+  const [syncMrp, setSyncMrp] = useState(false);
 
   useEffect(() => {
     if (!branchId && branches[0]) setBranchId(branches[0].id);
@@ -56,12 +62,16 @@ export default function BulkStockUpdatePage() {
     const qs = bId ? `?branchId=${encodeURIComponent(bId)}` : '';
     const res = await fetch(`/api/products${qs}`);
     const d = await res.json();
+    const costAllowed = Boolean(d.canSeeCost ?? true);
+    setCanSeeCost(costAllowed);
+    if (!costAllowed) setRateMode('selling_delta');
     const mapped: EditableRow[] = (d.products || []).map((p: Record<string, unknown>) => ({
       id: String(p.id),
       sku: String(p.sku),
       name: String(p.name),
       unit: String(p.unit || 'pcs'),
       image_url: (p.image_url as string) || null,
+      purchasePriceRupees: Number(p.cost_price_paise || p.purchase_price_paise || 0) / 100,
       origStock: Number(p.current_stock || 0),
       stockQty: Number(p.current_stock || 0),
       origSell: Number(p.selling_price_paise || 0) / 100,
@@ -117,16 +127,37 @@ export default function BulkStockUpdatePage() {
     toast({ title: `Applied ${delta > 0 ? '+' : ''}${delta} stock to ${selectedIds.size} item(s)`, tone: 'info' });
   };
 
+  const applyRowPercent = (r: EditableRow, pct: number, modeOverride?: 'cost_markup' | 'selling_delta') => {
+    const activeMode = modeOverride ?? rateMode;
+    const useCost = activeMode === 'cost_markup' && canSeeCost && r.purchasePriceRupees > 0;
+    const nextSell = useCost
+      ? applyMarkupFromCost(r.purchasePriceRupees, pct)
+      : applyPercentAdjustment(r.sellingPriceRupees, pct);
+    const nextMrp = syncMrp
+      ? nextSell
+      : r.mrpRupees > 0
+      ? Math.max(r.mrpRupees, nextSell)
+      : nextSell;
+    return {
+      ...r,
+      sellingPriceRupees: nextSell,
+      mrpRupees: nextMrp,
+    };
+  };
+
   const applyBulkPercentPrice = (pct: number) => {
-    if (selectedIds.size === 0) return toast({ title: 'Select at least one product checkbox first.', tone: 'warning' });
+    const targetIds = selectedIds.size > 0 ? selectedIds : new Set(filtered.map((r) => r.id));
+    if (targetIds.size === 0) {
+      return toast({ title: 'No products found to update.', tone: 'warning' });
+    }
     setRows((prev) =>
-      prev.map((r) =>
-        selectedIds.has(r.id)
-          ? { ...r, sellingPriceRupees: Math.max(0, Number((r.sellingPriceRupees * (1 + pct / 100)).toFixed(2))) }
-          : r
-      )
+      prev.map((r) => (targetIds.has(r.id) ? applyRowPercent(r, pct) : r))
     );
-    toast({ title: `Adjusted selling price by ${pct > 0 ? '+' : ''}${pct}%`, tone: 'info' });
+    toast({
+      title: `Updated ${targetIds.size} item(s) with ${pct > 0 ? '+' : ''}${pct}%`,
+      description: 'Review rates below and press Save All Changes.',
+      tone: 'info',
+    });
   };
 
   const handlePhotoUpload = async (productId: string, file: File) => {
@@ -229,8 +260,8 @@ export default function BulkStockUpdatePage() {
   return (
     <div className="space-y-4 pb-24">
       <PageHeader
-        title="Import — Bulk Stock Update"
-        subtitle="Update stock, prices, racks & compressed product photos together — optimized for Web & Mobile"
+        title="Bulk Stock & Rate Editor"
+        subtitle="Update stock, percentage margins (5%, 10%, 20%), selling rates & product photos in bulk"
         badge={changedRows.length > 0 ? <Badge tone="yellow">{changedRows.length} unsaved change(s)</Badge> : undefined}
         actions={
           <>
@@ -250,8 +281,8 @@ export default function BulkStockUpdatePage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-emerald-green bg-emerald-500/10 dark:bg-emerald-500/15">
           <div>
-            <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">1. Bulk Stock Update</div>
-            <div className="text-[11px] text-ink-subtle">Edit stock, prices & photos in bulk</div>
+            <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">1. Bulk Stock &amp; % Rate Editor</div>
+            <div className="text-[11px] text-ink-subtle">Edit stock, 5/10/20% rates &amp; photos in bulk</div>
           </div>
           <Badge tone="green">Active</Badge>
         </div>
@@ -285,32 +316,45 @@ export default function BulkStockUpdatePage() {
           <Button size="sm" variant="outline" onClick={toggleAll}>
             {selectedIds.size === filtered.length && filtered.length > 0 ? 'Unselect All' : `Select All (${filtered.length})`}
           </Button>
-          <span className="text-xs text-ink-subtle">{selectedIds.size} selected</span>
+          <span className="text-xs text-ink-subtle">
+            {selectedIds.size > 0 ? `${selectedIds.size} selected` : `Applies to all ${filtered.length} shown if none selected`}
+          </span>
           <div className="flex flex-wrap gap-1.5 sm:ml-auto">
             <Button size="sm" variant="outline" onClick={() => applyBulkAdd(10)}>+10 Stock</Button>
             <Button size="sm" variant="outline" onClick={() => applyBulkAdd(50)}>+50 Stock</Button>
             <Button size="sm" variant="outline" onClick={() => applyBulkAdd(-5)}>-5 Stock</Button>
-            <Button size="sm" variant="outline" onClick={() => applyBulkPercentPrice(5)}>+5% Price</Button>
           </div>
         </div>
+
+        <BulkPercentRateBar
+          targetLabel={selectedIds.size > 0 ? `${selectedIds.size} selected` : `All ${filtered.length}`}
+          mode={rateMode}
+          onModeChange={setRateMode}
+          canUseCostMode={canSeeCost}
+          syncMrp={syncMrp}
+          onSyncMrpChange={setSyncMrp}
+          onApplyPercent={applyBulkPercentPrice}
+        />
       </Card>
 
       {/* Desktop Editable Spreadsheet Grid */}
-      <Card className="hidden lg:block overflow-hidden">
+      <Card className="hidden xl:block overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-surface-low border-b border-surface-border uppercase text-ink-subtle">
               <tr>
-                <th className="py-3 px-3 text-center w-10">
+                <th className="py-3 px-2.5 text-center w-9">
                   <input type="checkbox" checked={filtered.length > 0 && selectedIds.size === filtered.length} onChange={toggleAll} className="accent-electric-blue" />
                 </th>
-                <th className="py-3 px-3 text-left">Photo & Product</th>
-                <th className="py-3 px-3 text-right">Current</th>
-                <th className="py-3 px-3 text-center">New Stock Qty</th>
-                <th className="py-3 px-3 text-right">Min</th>
-                <th className="py-3 px-3 text-right">MRP (₹)</th>
-                <th className="py-3 px-3 text-right">Selling (₹)</th>
-                <th className="py-3 px-3 text-left">Rack</th>
+                <th className="py-3 px-2.5 text-left">Photo &amp; Product</th>
+                <th className="py-3 px-2 text-right whitespace-nowrap">Cur</th>
+                <th className="py-3 px-2 text-center whitespace-nowrap">New Qty</th>
+                <th className="py-3 px-2 text-right whitespace-nowrap">Min</th>
+                {canSeeCost && <th className="py-3 px-2 text-right whitespace-nowrap">Cost ₹</th>}
+                <th className="py-3 px-2 text-center whitespace-nowrap">Rate % (5/10/20)</th>
+                <th className="py-3 px-2 text-right whitespace-nowrap">MRP (₹)</th>
+                <th className="py-3 px-2 text-right whitespace-nowrap">Selling (₹)</th>
+                <th className="py-3 px-2.5 text-left">Rack</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-border">
@@ -318,7 +362,7 @@ export default function BulkStockUpdatePage() {
                 const isDirty = r.stockQty !== r.origStock || r.sellingPriceRupees !== r.origSell || r.mrpRupees !== r.origMrp || r.minStock !== r.origMin || r.rackNumber !== r.origRack;
                 return (
                   <tr key={r.id} className={isDirty ? 'bg-blue-500/5' : 'hover:bg-surface-low/50'}>
-                    <td className="py-2.5 px-3 text-center">
+                    <td className="py-2.5 px-2.5 text-center">
                       <input
                         type="checkbox"
                         checked={selectedIds.has(r.id)}
@@ -330,13 +374,13 @@ export default function BulkStockUpdatePage() {
                         className="accent-electric-blue h-4 w-4"
                       />
                     </td>
-                    <td className="py-2.5 px-3">
-                      <div className="flex items-center gap-2.5">
-                        <label className="relative h-10 w-10 rounded-xl overflow-hidden border border-surface-border bg-surface-high shrink-0 cursor-pointer group" title="Click to upload optimized photo">
+                    <td className="py-2.5 px-2.5">
+                      <div className="flex items-center gap-2">
+                        <label className="relative h-9 w-9 rounded-xl overflow-hidden border border-surface-border bg-surface-high shrink-0 cursor-pointer group" title="Click to upload optimized photo">
                           {r.image_url ? (
                             <img src={r.image_url} alt={r.name} className="w-full h-full object-cover" />
                           ) : (
-                            <Camera className="h-4 w-4 m-3 text-ink-subtle" />
+                            <Camera className="h-4 w-4 m-2.5 text-ink-subtle" />
                           )}
                           <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity">
                             <Camera className="h-3.5 w-3.5" />
@@ -352,26 +396,45 @@ export default function BulkStockUpdatePage() {
                             }}
                           />
                         </label>
-                        <div>
-                          <div className="font-semibold text-ink">{r.name}</div>
-                          <div className="font-mono text-[10px] text-ink-subtle">{r.sku} · {r.unit}</div>
+                        <div className="min-w-0 max-w-[190px]">
+                          <div className="font-semibold text-ink truncate" title={r.name}>{r.name}</div>
+                          <div className="font-mono text-[10px] text-ink-subtle truncate">{r.sku} · {r.unit}</div>
                         </div>
                       </div>
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono">
+                    <td className="py-2.5 px-2 text-right font-mono">
                       <Badge tone={r.origStock <= r.origMin ? 'red' : 'slate'}>{r.origStock}</Badge>
                     </td>
-                    <td className="py-2.5 px-3">
+                    <td className="py-2.5 px-2">
                       <div className="flex items-center justify-center gap-1">
-                        <button onClick={() => patchRow(r.id, { stockQty: Math.max(0, r.stockQty - 1) })} className="h-7 w-7 rounded-lg border border-surface-border flex items-center justify-center hover:bg-surface-high"><Minus className="h-3 w-3" /></button>
-                        <NumericInput min={0} value={r.stockQty} onValueChange={(v) => patchRow(r.id, { stockQty: v })} className="w-20 h-7 text-center text-xs px-1" />
-                        <button onClick={() => patchRow(r.id, { stockQty: r.stockQty + 1 })} className="h-7 w-7 rounded-lg border border-surface-border flex items-center justify-center hover:bg-surface-high"><Plus className="h-3 w-3" /></button>
+                        <button onClick={() => patchRow(r.id, { stockQty: Math.max(0, r.stockQty - 1) })} className="h-7 w-6 rounded-lg border border-surface-border flex items-center justify-center hover:bg-surface-high"><Minus className="h-3 w-3" /></button>
+                        <NumericInput min={0} value={r.stockQty} onValueChange={(v) => patchRow(r.id, { stockQty: v })} className="w-16 h-7 text-center text-xs px-1" />
+                        <button onClick={() => patchRow(r.id, { stockQty: r.stockQty + 1 })} className="h-7 w-6 rounded-lg border border-surface-border flex items-center justify-center hover:bg-surface-high"><Plus className="h-3 w-3" /></button>
                       </div>
                     </td>
-                    <td className="py-2.5 px-3 text-right"><NumericInput min={0} value={r.minStock} onValueChange={(v) => patchRow(r.id, { minStock: v })} className="w-16 h-7 text-right text-xs ml-auto px-1.5" /></td>
-                    <td className="py-2.5 px-3 text-right"><NumericInput min={0} value={r.mrpRupees} onValueChange={(v) => patchRow(r.id, { mrpRupees: v })} className="w-20 h-7 text-right text-xs ml-auto px-1.5" /></td>
-                    <td className="py-2.5 px-3 text-right"><NumericInput min={0} value={r.sellingPriceRupees} onValueChange={(v) => patchRow(r.id, { sellingPriceRupees: v })} className="w-20 h-7 text-right text-xs ml-auto px-1.5" /></td>
-                    <td className="py-2.5 px-3"><Input value={r.rackNumber} onChange={(e) => patchRow(r.id, { rackNumber: e.target.value })} className="w-20 h-7 text-xs px-1.5" /></td>
+                    <td className="py-2.5 px-2 text-right"><NumericInput min={0} value={r.minStock} onValueChange={(v) => patchRow(r.id, { minStock: v })} className="w-14 h-7 text-right text-xs ml-auto px-1" /></td>
+                    {canSeeCost && (
+                      <td className="py-2.5 px-2 text-right font-mono text-ink-muted whitespace-nowrap">
+                        {r.purchasePriceRupees > 0 ? `₹${r.purchasePriceRupees}` : '—'}
+                      </td>
+                    )}
+                    <td className="py-2.5 px-2 text-center">
+                      <RowPercentCell
+                        costPrice={r.purchasePriceRupees}
+                        sellingPrice={r.sellingPriceRupees}
+                        useCostBase={rateMode === 'cost_markup' && canSeeCost}
+                        onSelectPercent={(pct) => {
+                          const updated = applyRowPercent(r, pct);
+                          patchRow(r.id, {
+                            sellingPriceRupees: updated.sellingPriceRupees,
+                            mrpRupees: updated.mrpRupees,
+                          });
+                        }}
+                      />
+                    </td>
+                    <td className="py-2.5 px-2 text-right"><NumericInput min={0} value={r.mrpRupees} onValueChange={(v) => patchRow(r.id, { mrpRupees: v })} className="w-[72px] h-7 text-right text-xs ml-auto px-1.5" /></td>
+                    <td className="py-2.5 px-2 text-right"><NumericInput min={0} value={r.sellingPriceRupees} onValueChange={(v) => patchRow(r.id, { sellingPriceRupees: v })} className="w-[72px] h-7 text-right text-xs ml-auto px-1.5 font-semibold" /></td>
+                    <td className="py-2.5 px-2.5"><Input value={r.rackNumber} onChange={(e) => patchRow(r.id, { rackNumber: e.target.value })} className="w-16 h-7 text-xs px-1.5" /></td>
                   </tr>
                 );
               })}
@@ -380,8 +443,8 @@ export default function BulkStockUpdatePage() {
         </div>
       </Card>
 
-      {/* Mobile-Optimized Touch Cards */}
-      <div className="lg:hidden space-y-3">
+      {/* Mobile & Tablet Touch Cards */}
+      <div className="xl:hidden space-y-3">
         {filtered.map((r) => {
           const isDirty = r.stockQty !== r.origStock || r.sellingPriceRupees !== r.origSell || r.mrpRupees !== r.origMrp;
           return (
@@ -416,7 +479,10 @@ export default function BulkStockUpdatePage() {
                 </label>
                 <div className="min-w-0 flex-1">
                   <div className="font-bold text-sm text-ink truncate">{r.name}</div>
-                  <div className="text-[11px] font-mono text-ink-subtle">{r.sku} · Prev: {r.origStock} {r.unit}</div>
+                  <div className="text-[11px] font-mono text-ink-subtle">
+                    {r.sku} · Prev: {r.origStock} {r.unit}
+                    {canSeeCost && r.purchasePriceRupees > 0 ? ` · Cost ₹${r.purchasePriceRupees}` : ''}
+                  </div>
                   <div className="text-[11px] font-mono text-emerald-green font-semibold mt-0.5">{formatINR(Math.round(r.sellingPriceRupees * 100))}</div>
                 </div>
               </div>
@@ -429,6 +495,28 @@ export default function BulkStockUpdatePage() {
                 </div>
                 <div>
                   <NumericInput min={0} value={r.sellingPriceRupees} onValueChange={(v) => patchRow(r.id, { sellingPriceRupees: v })} className="h-10 text-right text-xs" placeholder="Rate ₹" />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-surface-border text-xs">
+                <span className="text-[11px] text-ink-subtle font-medium">Rate %:</span>
+                <div className="flex flex-wrap gap-1">
+                  {PRESET_MARGIN_PERCENTS.map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => {
+                        const updated = applyRowPercent(r, pct);
+                        patchRow(r.id, {
+                          sellingPriceRupees: updated.sellingPriceRupees,
+                          mrpRupees: updated.mrpRupees,
+                        });
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-electric-blue/35 text-electric-blue font-mono font-bold text-[11px] hover:bg-electric-blue/10"
+                    >
+                      +{pct}%
+                    </button>
+                  ))}
                 </div>
               </div>
             </Card>
