@@ -238,7 +238,6 @@ export const NAV_GROUPS = [
       { href: '/dashboard', labelKey: 'nav.dashboard', icon: 'LayoutDashboard' },
       { href: '/pos', labelKey: 'nav.pos', icon: 'ShoppingCart', badge: 'FAST' },
       { href: '/orders', labelKey: 'nav.orders', icon: 'ClipboardList' },
-      { href: '/flex-calculator', labelKey: 'nav.flexCalc', icon: 'Ruler' },
       { href: '/invoices', labelKey: 'nav.invoices', icon: 'ReceiptIndianRupee' },
       { href: '/quotations', labelKey: 'nav.quotations', icon: 'FileText' },
     ],

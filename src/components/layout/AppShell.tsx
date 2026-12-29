@@ -37,7 +37,6 @@ const SIMPLE_HREFS = [
   '/dashboard',
   '/pos',
   '/orders',
-  '/flex-calculator',
   '/invoices',
   '/customers',
   '/khata',

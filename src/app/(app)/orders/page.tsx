@@ -976,6 +976,18 @@ export default function PrintOrdersPage() {
         <div className="inline-flex p-1 rounded-2xl bg-surface-high border border-surface-border">
           <button
             type="button"
+            onClick={() => setActiveTab('studio')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+              activeTab === 'studio'
+                ? 'bg-emerald-green text-white shadow-sm'
+                : 'text-ink-subtle hover:text-ink'
+            }`}
+          >
+            {editingOrderId ? <Pencil className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            {editingOrderId ? `Edit ${editingOrderMeta?.orderNumber || 'Order'}` : 'New Print Order'}
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('orders')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
               activeTab === 'orders' ? 'bg-surface-card text-ink shadow-sm' : 'text-ink-subtle hover:text-ink'
@@ -983,18 +995,6 @@ export default function PrintOrdersPage() {
           >
             <ClipboardList className="h-3.5 w-3.5" />
             All Print Orders ({orders.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('studio')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-              activeTab === 'studio'
-                ? 'bg-emerald-green text-white'
-                : 'text-ink-subtle hover:text-ink'
-            }`}
-          >
-            {editingOrderId ? <Pencil className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-            {editingOrderId ? `Edit ${editingOrderMeta?.orderNumber || 'Order'}` : 'New Print Order'}
           </button>
         </div>
         {quickStrip && (
