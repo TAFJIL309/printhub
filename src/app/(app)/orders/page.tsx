@@ -783,7 +783,7 @@ export default function PrintOrdersPage() {
   const openConvertModal = (o: Record<string, unknown>) => {
     const rem = Math.max(0, Number(o.remaining_paise || 0)) / 100;
     setConvertTarget(o);
-    setConvPayMode(rem > 0 ? 'cash' : 'credit');
+    setConvPayMode('credit');
     setConvPayAmt(rem);
     setConvSplitOn(false);
     setConvPay2Mode('upi');
@@ -1886,60 +1886,126 @@ export default function PrintOrdersPage() {
             </div>
 
             <div className="flex items-center justify-between">
-              <span className="font-bold text-ink">Collect Balance Now</span>
-              <button
-                type="button"
-                onClick={() => setConvSplitOn((s) => !s)}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
-                  convSplitOn ? 'bg-purple-500/15 text-purple border-purple-500/40' : 'bg-surface-low text-ink-subtle border-surface-border'
-                }`}
-              >
-                <Split className="h-3 w-3" /> {convSplitOn ? 'Split Bill ON' : 'Split Bill'}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <Label>Payment 1 Mode</Label>
-                <Select value={convPayMode} onChange={(e) => setConvPayMode(e.target.value)}>
-                  <option value="cash">Cash</option>
-                  <option value="upi">UPI / QR</option>
-                  <option value="bank_transfer">Bank Transfer</option>
-                  <option value="debit_card">Card</option>
-                  <option value="credit">Credit (Udhaar)</option>
-                </Select>
-              </div>
-              <div>
-                <Label>Amount 1 (₹)</Label>
-                <NumericInput
-                  min={0}
-                  max={Math.max(0, Number(convertTarget.remaining_paise || 0) / 100)}
-                  value={convPayAmt}
-                  onValueChange={(v) => {
-                    const rem = Math.max(0, Number(convertTarget.remaining_paise || 0) / 100);
-                    const a1 = round2(Math.min(rem, Math.max(0, v)));
-                    setConvPayAmt(a1);
-                    if (convSplitOn) setConvPay2Amt(round2(Math.max(0, rem - a1)));
+              <span className="font-bold text-ink">
+                {Number(convertTarget.remaining_paise || 0) > 0 ? 'Balance Settlement / Udhaar' : 'Balance Status'}
+              </span>
+              {Number(convertTarget.remaining_paise || 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !convSplitOn;
+                    setConvSplitOn(next);
+                    if (next && convPayMode === 'credit') {
+                      setConvPayMode('cash');
+                      const rem = Math.max(0, Number(convertTarget.remaining_paise || 0) / 100);
+                      setConvPayAmt(rem);
+                      setConvPay2Amt(0);
+                    }
                   }}
-                />
-              </div>
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                    convSplitOn ? 'bg-purple-500/15 text-purple border-purple-500/40' : 'bg-surface-low text-ink-subtle border-surface-border'
+                  }`}
+                >
+                  <Split className="h-3 w-3" /> {convSplitOn ? 'Split Bill ON' : 'Split Bill'}
+                </button>
+              )}
             </div>
 
-            {convSplitOn && (
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <Label>Payment 2 Mode</Label>
-                  <Select value={convPay2Mode} onChange={(e) => setConvPay2Mode(e.target.value)}>
-                    <option value="upi">UPI / QR</option>
-                    <option value="cash">Cash</option>
-                    <option value="bank_transfer">Bank Transfer</option>
-                    <option value="debit_card">Card</option>
-                  </Select>
+            {Number(convertTarget.remaining_paise || 0) > 0 ? (
+              <>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <Label>Payment 1 Mode</Label>
+                    <Select
+                      value={convPayMode}
+                      onChange={(e) => {
+                        const mode = e.target.value;
+                        const rem = Math.max(0, Number(convertTarget.remaining_paise || 0) / 100);
+                        setConvPayMode(mode);
+                        if (mode === 'credit') {
+                          setConvSplitOn(false);
+                          setConvPayAmt(rem);
+                          setConvPay2Amt(0);
+                        } else if (convPayAmt <= 0) {
+                          setConvPayAmt(rem);
+                        }
+                      }}
+                    >
+                      <option value="credit">Credit (Udhaar)</option>
+                      <option value="cash">Cash</option>
+                      <option value="upi">UPI / QR</option>
+                      <option value="bank_transfer">Bank Transfer</option>
+                      <option value="debit_card">Card</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label>{convPayMode === 'credit' ? 'Udhaar / Due (₹)' : 'Amount 1 (₹)'}</Label>
+                    {convPayMode === 'credit' ? (
+                      <div className="h-10 px-3 rounded-xl bg-red-500/10 border border-red-500/30 text-danger font-mono font-bold flex items-center">
+                        ₹{Math.max(0, Number(convertTarget.remaining_paise || 0) / 100).toFixed(2)}
+                      </div>
+                    ) : (
+                      <NumericInput
+                        min={0}
+                        max={Math.max(0, Number(convertTarget.remaining_paise || 0) / 100)}
+                        value={convPayAmt}
+                        onValueChange={(v) => {
+                          const rem = Math.max(0, Number(convertTarget.remaining_paise || 0) / 100);
+                          const a1 = round2(Math.min(rem, Math.max(0, v)));
+                          setConvPayAmt(a1);
+                          if (convSplitOn) setConvPay2Amt(round2(Math.max(0, rem - a1)));
+                        }}
+                      />
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <Label>Amount 2 (₹)</Label>
-                  <NumericInput min={0} value={convPay2Amt} onValueChange={setConvPay2Amt} />
-                </div>
+
+                {convSplitOn && convPayMode !== 'credit' && (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <Label>Payment 2 Mode</Label>
+                      <Select value={convPay2Mode} onChange={(e) => setConvPay2Mode(e.target.value)}>
+                        <option value="upi">UPI / QR</option>
+                        <option value="cash">Cash</option>
+                        <option value="bank_transfer">Bank Transfer</option>
+                        <option value="debit_card">Card</option>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label>Amount 2 (₹)</Label>
+                      <NumericInput min={0} value={convPay2Amt} onValueChange={setConvPay2Amt} />
+                    </div>
+                  </div>
+                )}
+
+                {(() => {
+                  const rem = Math.max(0, Number(convertTarget.remaining_paise || 0) / 100);
+                  const paidNow =
+                    convPayMode === 'credit'
+                      ? 0
+                      : Math.min(rem, convPayAmt + (convSplitOn ? convPay2Amt : 0));
+                  const udhaarNow = round2(Math.max(0, rem - paidNow));
+                  return (
+                    <div
+                      className={`rounded-xl px-3 py-2 flex items-center justify-between border ${
+                        udhaarNow > 0
+                          ? 'bg-red-500/10 border-red-500/25 text-danger'
+                          : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+                      }`}
+                    >
+                      <span className="font-semibold">
+                        {udhaarNow > 0 ? 'Khata / Udhaar me baki rahega:' : 'Full Remaining Paid:'}
+                      </span>
+                      <strong className="font-mono">
+                        {udhaarNow > 0 ? `₹${udhaarNow.toFixed(2)} (Due)` : '₹0.00 Due'}
+                      </strong>
+                    </div>
+                  );
+                })()}
+              </>
+            ) : (
+              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-emerald-700 dark:text-emerald-300 font-semibold">
+                Full order advance already received — Zero Balance Due.
               </div>
             )}
 
