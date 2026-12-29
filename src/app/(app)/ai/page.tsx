@@ -10,12 +10,15 @@ interface ChatMsg {
   text: string;
   dataType?: 'actual' | 'forecast' | 'mixed';
   cards?: Array<{ label: string; value: string; tone?: string }>;
+  actions?: Array<{ label: string; href: string }>;
   suggestions?: string[];
   requiresConfirmation?: boolean;
   confirmationPrompt?: string;
 }
 
 const STARTERS = [
+  'Aaj kya smart decision lena chahiye?',
+  'Kaun sa maal bik nahi raha (Dead stock)?',
   'Aaj kitna sale hua?',
   'Aaj ka profit kitna hai?',
   'Kis customer ka paisa baki hai?',
@@ -23,7 +26,7 @@ const STARTERS = [
   'Is month ka total kharcha batao.',
   'Aaj kitne printing orders pending hain?',
   'Sabse zyada bikne wala item kaun sa hai?',
-  'Kal ka delivery list dikhao.',
+  'Kal ka delivery list dikhao?',
   'Supplier ka kitna payment baki hai?',
   'Forecast next 7 days sales',
 ];
@@ -57,6 +60,7 @@ export default function AiAssistantPage() {
           text: d.answer || d.error,
           dataType: d.dataType,
           cards: d.cards,
+          actions: d.actions,
           suggestions: d.suggestions,
           requiresConfirmation: d.requiresConfirmation,
           confirmationPrompt: d.confirmationPrompt,
@@ -113,6 +117,17 @@ export default function AiAssistantPage() {
                         <div className="text-[10px] text-ink-subtle truncate">{c.label}</div>
                         <div className="font-mono font-bold text-sm text-ink mt-0.5">{c.value}</div>
                       </div>
+                    ))}
+                  </div>
+                )}
+                {m.actions && m.actions.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 mt-3 pt-2.5 border-t border-surface-border">
+                    {m.actions.map((act) => (
+                      <Link key={`${act.href}-${act.label}`} href={act.href}>
+                        <Button size="sm" variant="outline" className="h-7 text-[11px]">
+                          {act.label}
+                        </Button>
+                      </Link>
                     ))}
                   </div>
                 )}

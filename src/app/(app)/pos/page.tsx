@@ -35,6 +35,7 @@ interface CartItem {
   areaSqFt?: number | null;
   qty: number;
   unitPriceRupees: number;
+  costRupees?: number;
   mrpRupees?: number;
   wholesaleRupees?: number;
   discountRupees: number;
@@ -220,6 +221,7 @@ export default function PosBillingPage() {
           pricingUnit: String(p.unit || 'pcs'),
           qty: 1,
           unitPriceRupees: Number(p.selling_price_paise) / 100,
+          costRupees: Number(p.cost_price_paise || p.purchase_price_paise || 0) / 100,
           mrpRupees: Number(p.mrp_paise) / 100,
           wholesaleRupees: Number(p.wholesale_price_paise) / 100,
           discountRupees: 0,
@@ -252,6 +254,7 @@ export default function PosBillingPage() {
           pricingUnit: String(s.pricing_unit || 'piece'),
           qty: 1,
           unitPriceRupees: Number(s.selling_price_paise) / 100,
+          costRupees: Number(s.cost_price_paise || 0) / 100,
           discountRupees: 0,
           taxRate: Number(s.gst_rate || 18),
           extraChargesRupees: 0,
@@ -463,7 +466,7 @@ export default function PosBillingPage() {
       bankAccountId: selectedBankId || null,
       upiAccountId: selectedUpiId || null,
       createPrintJob,
-      items: cart.map(({ key: _k, mrpRupees: _m, wholesaleRupees: _w, ...rest }) => rest),
+      items: cart.map(({ key: _k, costRupees: _c, mrpRupees: _m, wholesaleRupees: _w, ...rest }) => rest),
       payments,
     };
 
@@ -537,11 +540,31 @@ export default function PosBillingPage() {
           </Button>
         </div>
         {selectedCustomer && Number(selectedCustomer.outstanding_paise) > 0 && (
-          <div className="text-[11px] font-semibold text-danger bg-red-500/10 rounded-lg px-2.5 py-1 flex justify-between">
+          <div className="text-[11px] font-semibold text-danger bg-red-500/10 rounded-lg px-2.5 py-1 flex justify-between items-center gap-2">
             <span>Previous Khata Balance</span>
             <span>{formatINR(Number(selectedCustomer.outstanding_paise))}</span>
           </div>
         )}
+        {selectedCustomer &&
+          Number(selectedCustomer.credit_limit_paise || 0) > 0 &&
+          Number(selectedCustomer.outstanding_paise || 0) + totals.duePaise >
+            Number(selectedCustomer.credit_limit_paise) && (
+            <div className="text-[11px] font-semibold text-amber-900 dark:text-amber-200 bg-amber-500/15 border border-amber-500/35 rounded-lg px-2.5 py-1.5 flex items-center justify-between gap-2">
+              <span className="leading-tight">
+                Credit Guard: {formatINR(Number(selectedCustomer.outstanding_paise || 0) + totals.duePaise)} exceeds{' '}
+                {formatINR(Number(selectedCustomer.credit_limit_paise))} limit
+              </span>
+              {totals.duePaise > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handlePrimaryModeChange('cash')}
+                  className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold shrink-0 hover:bg-emerald-700"
+                >
+                  Collect Cash
+                </button>
+              )}
+            </div>
+          )}
       </div>
 
       {/* Cart Items — scrollable middle area */}
@@ -560,8 +583,26 @@ export default function PosBillingPage() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-ink truncate">{it.itemName}</div>
-                    <div className="text-[10px] text-ink-subtle font-mono">
-                      {it.areaSqFt ? `${it.areaSqFt} sq.ft × ₹${it.unitPriceRupees}` : `${it.pricingUnit || 'pc'}`}
+                    <div className="text-[10px] text-ink-subtle font-mono flex items-center gap-1.5 flex-wrap">
+                      <span>{it.areaSqFt ? `${it.areaSqFt} sq.ft × ₹${it.unitPriceRupees}` : `${it.pricingUnit || 'pc'}`}</span>
+                      {it.costRupees !== undefined && it.costRupees > 0 && it.unitPriceRupees < it.costRupees && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCart((prev) =>
+                              prev.map((x) =>
+                                x.key === it.key
+                                  ? { ...x, unitPriceRupees: Math.round((it.costRupees || 0) * 1.2 * 100) / 100 }
+                                  : x
+                              )
+                            )
+                          }
+                          className="px-1.5 py-0.5 rounded bg-red-500/15 text-danger font-sans font-bold text-[9.5px] hover:bg-red-500/25"
+                          title={`Click to restore ₹${it.costRupees} + 20% margin`}
+                        >
+                          Below Cost ₹{it.costRupees} · Fix +20%
+                        </button>
+                      )}
                     </div>
                   </div>
                   <button

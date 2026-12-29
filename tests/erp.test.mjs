@@ -18,7 +18,13 @@ const { deleteCustomerSafe } = await import('../src/lib/db/customer-delete.ts');
 const { resetErpDatabase } = await import('../src/lib/db/full-reset.ts');
 const { getBalanceSheet, getTrialBalance, getProfitAndLoss } = await import('../src/lib/db/accounting.ts');
 const { answerBusinessQuery } = await import('../src/lib/ai-engine.ts');
-const { analyzeShopAutopilot } = await import('../src/lib/autopilot.ts');
+const {
+  analyzeShopAutopilot,
+  executeAutoCreatePurchaseOrders,
+  executeBatchAdvanceOverdue,
+  executeFixProductMargin,
+  syncAutopilotNotifications,
+} = await import('../src/lib/autopilot.ts');
 const { applyMarkupFromCost, applyPercentAdjustment, computeMarginPercent, parsePercentInput } = await import('../src/lib/price-markup.ts');
 const {
   computePrintOrderItemArea,
@@ -858,4 +864,73 @@ test('receivePurchaseAtomic updates existing product sellingPrice & MRP from bil
   assert.equal(updated.purchase_price_paise, 10000);
   assert.equal(updated.selling_price_paise, 15000);
   assert.equal(updated.mrp_paise, 16500);
+});
+
+test('Autonomous ERP executes Auto-PO, Margin Fix +20%, Batch Order Advance, Notification Sync & Smart AI Briefing', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+
+  // Seed underpriced low-stock product (cost 100, sell 90, stock 2 vs min 5, max 20)
+  const lowUnderId = 'test-prod-under-01';
+  rawDb
+    .prepare(
+      `INSERT OR IGNORE INTO products (
+        id, business_id, supplier_id, sku, barcode, name,
+        purchase_price_paise, cost_price_paise, selling_price_paise, mrp_paise,
+        min_stock, max_stock, is_active
+      ) VALUES (?, 'demo-biz-0001', 'test-sup-price-01', 'SKU-UNDER-1', 'BC-UNDER-1', 'Underpriced Flex Roll',
+        10000, 10000, 9000, 9500, 5, 20, 1)`
+    )
+    .run(lowUnderId);
+  rawDb
+    .prepare(
+      "INSERT OR IGNORE INTO inventory (id, business_id, branch_id, item_type, item_id, qty_on_hand, avg_cost_paise) VALUES (?, 'demo-biz-0001', 'demo-br-barhi', 'product', ?, 2, 10000)"
+    )
+    .run('test-inv-under-01', lowUnderId);
+
+  // 1. Autopilot detects margin leak & low stock
+  const beforeReport = await analyzeShopAutopilot(db, 'demo-biz-0001', 'PRINT HUB');
+  assert.ok(beforeReport.decisions.some((d) => d.category === 'margin_guard'));
+  assert.ok(beforeReport.decisions.some((d) => d.category === 'low_stock'));
+
+  // 2. Fix product margin (+20% -> ₹120 / 12000 paise)
+  const fixRes = await executeFixProductMargin(db, 'demo-biz-0001', lowUnderId, 20, 'demo-u-owner', 'Tafjil');
+  assert.equal(fixRes.newSellPaise, 12000);
+  const fixedRow = rawDb.prepare('SELECT selling_price_paise, mrp_paise FROM products WHERE id = ?').get(lowUnderId);
+  assert.equal(fixedRow.selling_price_paise, 12000);
+  assert.equal(fixedRow.mrp_paise, 12000);
+
+  // 3. Auto-create Draft Purchase Order
+  const poRes = await executeAutoCreatePurchaseOrders(db, 'demo-biz-0001', 'demo-br-barhi', 'demo-u-owner', 'Tafjil', lowUnderId);
+  assert.equal(poRes.createdCount, 1);
+  assert.equal(poRes.poNumbers.length, 1);
+  const poRow = rawDb.prepare('SELECT status, total_paise FROM purchase_orders WHERE business_id = ? AND po_number = ?').get('demo-biz-0001', poRes.poNumbers[0]);
+  assert.equal(poRow.status, 'draft');
+  assert.equal(poRow.total_paise, 180000); // (20 - 2) * 10000
+
+  // 4. Batch advance overdue orders (from earlier test 'test-po-auto-01' in status 'ready' -> no sale_id stays safe, let's seed one in 'printing')
+  const walkin = rawDb.prepare("SELECT id FROM customers WHERE business_id = 'demo-biz-0001' AND is_walkin = 1 LIMIT 1").get();
+  rawDb
+    .prepare(
+      `INSERT OR IGNORE INTO print_orders (
+        id, business_id, branch_id, customer_id, order_number, service_type,
+        qty, delivery_date, status, order_amount_paise
+      ) VALUES ('test-po-batch-01', 'demo-biz-0001', 'demo-br-barhi', ?, 'PO-BATCH-1', 'Banner', 1, '2020-01-01', 'printing', 50000)`
+    )
+    .run(walkin.id);
+  const advRes = await executeBatchAdvanceOverdue(db, 'demo-biz-0001', 'demo-u-owner', 'Tafjil');
+  assert.ok(advRes.advancedCount >= 1);
+  const advOrder = rawDb.prepare("SELECT status FROM print_orders WHERE id = 'test-po-batch-01'").get();
+  assert.equal(advOrder.status, 'ready');
+
+  // 5. Sync unread notifications without duplicates on second run
+  const sync1 = await syncAutopilotNotifications(db, 'demo-biz-0001', 'demo-br-barhi', 'PRINT HUB');
+  assert.ok(sync1.inserted >= 1);
+  const sync2 = await syncAutopilotNotifications(db, 'demo-biz-0001', 'demo-br-barhi', 'PRINT HUB');
+  assert.equal(sync2.inserted, 0);
+
+  // 6. AI Decision Briefing intent returns Health + clickable actions
+  const aiRes = await answerBusinessQuery(db, 'demo-biz-0001', 'Aaj kya smart decision lena chahiye?', true);
+  assert.equal(aiRes.languageDetected, 'hinglish');
+  assert.ok(Array.isArray(aiRes.actions) && aiRes.actions.length >= 1);
 });

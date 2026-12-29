@@ -23,7 +23,7 @@ export default function CashClosingPage() {
 
   const load = () => {
     const qs = selectedBranchId ? `?branchId=${selectedBranchId}` : '';
-    fetch(`/api/cash-closing${qs}`).then((r) => r.json()).then((d) => {
+    fetch(`/api/cash-closing${qs}`, { cache: 'no-store' }).then((r) => r.json()).then((d) => {
       setHistory(d.history || []);
       if (d.summary) {
         setCashSales(Number(d.summary.cashSalesPaise || 0) / 100);
@@ -75,13 +75,29 @@ export default function CashClosingPage() {
               <div><Label>Withdrawals ₹</Label><NumericInput min={0} value={withdrawals} onValueChange={setWithdrawals} /></div>
               <div><Label>Deposits ₹</Label><NumericInput min={0} value={deposits} onValueChange={setDeposits} /></div>
             </div>
-            <div className="rounded-2xl bg-surface-low border border-surface-border p-4 flex justify-between items-center">
-              <span className="text-xs font-bold text-ink-muted">Expected Closing Cash</span>
+            <div className="rounded-2xl bg-surface-low border border-surface-border p-4 flex justify-between items-center gap-2">
+              <div>
+                <span className="text-xs font-bold text-ink-muted block">Expected Closing Cash</span>
+                <button
+                  type="button"
+                  onClick={() => setActualCounted(Math.max(0, Math.round(expected * 100) / 100))}
+                  className="text-[11px] font-semibold text-electric-blue hover:underline mt-0.5"
+                >
+                  Copy Expected to Counted
+                </button>
+              </div>
               <span className="font-display font-extrabold text-2xl text-electric-blue">₹{expected.toLocaleString('en-IN')}</span>
             </div>
             <div><Label>Actual Counted Cash (₹)</Label><NumericInput min={0} required value={actualCounted} onValueChange={setActualCounted} className="text-lg font-mono font-bold" /></div>
-            <div className={`text-xs font-bold px-3 py-2 rounded-xl ${variance === 0 ? 'bg-emerald-500/10 text-emerald-700' : variance < 0 ? 'bg-red-500/10 text-danger' : 'bg-blue-500/10 text-electric-blue'}`}>
-              {variance === 0 ? 'Exact Match ✓' : variance < 0 ? `Cash Shortage: ₹${Math.abs(variance)}` : `Cash Excess: ₹${variance}`}
+            <div className={`text-xs font-bold px-3 py-2 rounded-xl space-y-0.5 ${variance === 0 ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : variance < 0 ? 'bg-red-500/10 text-danger' : 'bg-blue-500/10 text-electric-blue'}`}>
+              <div>{variance === 0 ? 'Exact Match ✓' : variance < 0 ? `Cash Shortage: ₹${Math.abs(variance)}` : `Cash Excess: ₹${variance}`}</div>
+              {variance !== 0 && (
+                <div className="text-[11px] font-normal opacity-90">
+                  {variance < 0
+                    ? 'Autopilot Check: Koi cash expense, withdrawal ya return entry chhoot gayi ho sakti hai.'
+                    : 'Autopilot Check: Extra cash mila — check karein koi invoice payment ya udhaar receipt cash me record karna baaki ho.'}
+                </div>
+              )}
             </div>
             <div><Label>Notes</Label><Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
             <Button type="submit" size="lg" className="w-full"><Calculator className="h-4 w-4" /> Close Today&apos;s Cash</Button>

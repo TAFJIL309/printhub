@@ -1,12 +1,14 @@
 import type { AsyncDb } from './db/adapter';
 import { formatINR, todayISOIST } from './format';
 import { getProfitAndLoss } from './db/accounting';
+import { analyzeShopAutopilot } from './autopilot';
 
 export interface AiResponse {
   answer: string;
   languageDetected: 'en' | 'hi' | 'hinglish';
   dataType: 'actual' | 'forecast' | 'mixed';
   cards: Array<{ label: string; value: string; tone?: 'blue' | 'green' | 'amber' | 'red' }>;
+  actions?: Array<{ label: string; href: string }>;
   suggestions: string[];
   requiresConfirmation?: boolean;
   confirmationPrompt?: string;
@@ -14,7 +16,7 @@ export interface AiResponse {
 
 function detectLanguage(q: string): 'en' | 'hi' | 'hinglish' {
   if (/[\u0900-\u097F]/.test(q)) return 'hi';
-  if (/(aaj|kitna|kitne|kaun|batao|dikhao|kharcha|baki|paisa|bikne|sabse|kal|mera|hua|hai|hain|mahine)/i.test(q)) {
+  if (/(aaj|kitna|kitne|kaun|batao|dikhao|kharcha|baki|paisa|bikne|sabse|kal|mera|hua|hai|hain|mahine|kya|karna|chahiye|atka|maal)/i.test(q)) {
     return 'hinglish';
   }
   return 'en';
@@ -309,16 +311,53 @@ export async function answerBusinessQuery(
     };
   }
 
+  // 12. Smart Shop Decision Briefing, Cash Drawer & Dead Stock Advisor
+  if (/decision|briefing|smart|autopilot|health|sujhav|advice|recommend|kya kar|kahan.*atka|dead stock|slow|bik nahi|galla|cash drawer/.test(q)) {
+    const report = await analyzeShopAutopilot(db, businessId);
+    const m = report.metrics;
+    const topTitles = report.decisions.slice(0, 4).map((d) => `${d.title} — ${d.recommendation}`).join(' | ');
+    const actionLinks: Array<{ label: string; href: string }> = [];
+    if (m.revenueAtRiskPaise > 0) actionLinks.push({ label: 'Bill Ready Orders', href: '/orders' });
+    if (m.pendingUdhaarPaise > 0) actionLinks.push({ label: 'Collect Udhaar', href: '/khata' });
+    if (m.reorderEstPaise > 0) actionLinks.push({ label: 'Auto Reorder PO', href: '/purchases/orders' });
+    if (m.deadStockCapitalPaise > 0 || m.marginAlertCount > 0) {
+      actionLinks.push({ label: 'Bulk % Rate Editor', href: '/inventory/bulk' });
+    }
+    actionLinks.push({ label: 'Cash Closing', href: '/cash-closing' });
+
+    const msg =
+      report.decisions.length === 0
+        ? `Shop Health ${report.score}/100: Sab badhiya chal raha hai! Koi revenue leak, pending unbilled job ya margin loss nahi mila.`
+        : lang === 'hinglish'
+        ? `Smart Autopilot Briefing (Health ${report.score}/100): ${topTitles}`
+        : `Autopilot Briefing (Health ${report.score}/100): ${topTitles}`;
+
+    return {
+      answer: msg,
+      languageDetected: lang,
+      dataType: 'mixed',
+      cards: [
+        { label: 'Shop Health', value: `${report.score}/100`, tone: report.score >= 80 ? 'green' : 'amber' },
+        { label: 'Unbilled Ready', value: formatINR(m.revenueAtRiskPaise), tone: m.revenueAtRiskPaise > 0 ? 'red' : 'green' },
+        { label: 'Dead Stock Cash', value: formatINR(m.deadStockCapitalPaise), tone: m.deadStockCapitalPaise > 0 ? 'amber' : 'blue' },
+        { label: "Today's Cash Net", value: formatINR(m.todayCashNetPaise), tone: 'blue' },
+      ],
+      actions: actionLinks.slice(0, 4),
+      suggestions: ['Aaj kitna sale hua?', 'Kis customer ka paisa baki hai?', 'Kaun sa product khatam hone wala hai?'],
+    };
+  }
+
   // Default summary
   const summary = (await db
     .prepare(`SELECT COALESCE(SUM(grand_total_paise), 0) AS total FROM sales WHERE business_id = ? AND status = 'completed'`)
     .get<{ total: number }>(businessId)) || { total: 0 };
   return {
-    answer: `PRINT HUB AI (Live Authorized Data): Lifetime sales recorded = ${formatINR(summary.total)}. Ask me in English, Hindi, or Hinglish about sales, profit, dues, low stock, expenses, pending print jobs, deliveries, or best sellers!`,
+    answer: `PRINT HUB AI (Live Authorized Data): Lifetime sales recorded = ${formatINR(summary.total)}. Ask me in English, Hindi, or Hinglish about shop decisions, dead stock, sales, profit, dues, low stock, expenses, pending print jobs, deliveries, or best sellers!`,
     languageDetected: lang,
     dataType: 'actual',
     cards: [],
     suggestions: [
+      'Aaj kya smart decision lena chahiye?',
       'Aaj kitna sale hua?',
       'Aaj ka profit kitna hai?',
       'Kis customer ka paisa baki hai?',
