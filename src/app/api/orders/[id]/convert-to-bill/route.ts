@@ -5,6 +5,11 @@ import { getAsyncDb } from '@/lib/db/adapter';
 import { completeSaleAtomic, logAudit } from '@/lib/db/transactions';
 import { postJournalEntry } from '@/lib/db/accounting';
 import { toPaise } from '@/lib/format';
+import {
+  computePrintOrderItemArea,
+  formatPrintOrderItemDims,
+  parseOrderItemsFromRecord,
+} from '@/lib/print-order-items';
 import { getErrorMessage, isUuid } from '@/lib/http';
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
@@ -45,9 +50,9 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
       });
     }
 
-    const totalRupees = Number(order.order_amount_paise || 0) / 100;
+    const orderTotalPaise = Number(order.order_amount_paise || 0);
     const advancePaise = Number(order.advance_paise || 0);
-    const remainingPaise = Math.max(0, Number(order.order_amount_paise || 0) - advancePaise);
+    const remainingPaise = Math.max(0, orderTotalPaise - advancePaise);
     const incomingPayments = (body.payments || [])
       .filter((p) => p.method !== 'credit' && Number(p.amountRupees) > 0)
       .map((p) => ({
@@ -57,6 +62,43 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         bankAccountId: p.bankAccountId ?? null,
         upiAccountId: p.upiAccountId ?? null,
       }));
+
+    const parsedOrderItems = parseOrderItemsFromRecord(order);
+    const saleItems = parsedOrderItems.map((it) => {
+      const area = computePrintOrderItemArea(it);
+      const qty = Math.max(1, Number(it.qty || 1));
+      const extraRupees = Math.round(((it.designChargeRupees || 0) + (it.extraChargeRupees || 0)) * 100) / 100;
+      const dimLabel = it.dimensions?.trim() || formatPrintOrderItemDims(it);
+      const qualTag = it.printQuality?.trim() ? ` · ${it.printQuality.trim()}` : '';
+      const nameWithDims = `${it.serviceType}${dimLabel ? ` (${dimLabel}${qualTag})` : qualTag ? ` (${qualTag.slice(3)})` : ''}`;
+      return {
+        itemType: 'service' as const,
+        itemId: it.serviceId ? String(it.serviceId) : null,
+        itemName: nameWithDims,
+        pricingUnit: area > 0 ? 'sq_ft' : 'piece',
+        widthFt: it.widthFt > 0 ? it.widthFt : null,
+        heightFt: it.heightFt > 0 ? it.heightFt : null,
+        areaSqFt: area > 0 ? area : null,
+        qty,
+        unitPriceRupees: Number(it.ratePerUnit || 0),
+        discountRupees: 0,
+        taxRate: 0,
+        extraChargesRupees: extraRupees,
+        metadata: {
+          sourceOrderId: order.id,
+          sourceOrderNumber: order.order_number,
+          advanceAdjustedRupees: advancePaise / 100,
+        },
+      };
+    });
+
+    const itemsSumPaise = saleItems.reduce((sum, it) => {
+      const effectiveQty = it.areaSqFt && it.areaSqFt > 0 ? it.areaSqFt : it.qty;
+      return sum + Math.round(effectiveQty * toPaise(it.unitPriceRupees)) + toPaise(it.extraChargesRupees || 0);
+    }, 0);
+    const diffPaise = orderTotalPaise - itemsSumPaise;
+    const overallDiscountRupees = diffPaise < 0 ? Math.abs(diffPaise) / 100 : 0;
+    const additionalChargesRupees = diffPaise > 0 ? diffPaise / 100 : 0;
 
     // Create invoice + adjust advance + link print order inside ONE atomic transaction
     const converted = await db.transaction(async () => {
@@ -68,31 +110,17 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         userName: auth.user.name,
         isGstInvoice: Boolean(body.isGstInvoice),
         taxInclusive: false,
-        overallDiscountRupees: 0,
+        overallDiscountRupees,
         overallDiscountPercent: 0,
         deliveryChargeRupees: 0,
         designChargeRupees: 0,
         installationChargeRupees: 0,
-        additionalChargesRupees: 0,
-        applyRoundOff: true,
+        additionalChargesRupees,
+        applyRoundOff: diffPaise === 0,
         notes: `Converted from Print Order ${String(order.order_number)}${order.dimensions ? ` (${order.dimensions})` : ''}`,
         idempotencyKey: `order-bill-${String(order.id)}`,
         createPrintJob: false,
-        items: [
-          {
-            itemType: 'service',
-            itemId: order.service_id ? String(order.service_id) : null,
-            itemName: `${String(order.service_type)}${order.dimensions ? ` (${String(order.dimensions)})` : ''}`,
-            qty: Number(order.qty || 1),
-            unitPriceRupees: Number((totalRupees / Math.max(1, Number(order.qty || 1))).toFixed(2)),
-            discountRupees: 0,
-            taxRate: 0,
-            widthFt: order.width_ft ? Number(order.width_ft) : null,
-            heightFt: order.height_ft ? Number(order.height_ft) : null,
-            extraChargesRupees: 0,
-            metadata: { sourceOrderId: order.id, sourceOrderNumber: order.order_number, advanceAdjustedRupees: advancePaise / 100 },
-          },
-        ],
+        items: saleItems,
         payments: incomingPayments,
       });
 

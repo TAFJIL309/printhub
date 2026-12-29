@@ -3,11 +3,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { ArrowLeft, Download, Image as ImageIcon, MessageCircle, Printer } from 'lucide-react';
+import { ArrowLeft, Download, Eye, Image as ImageIcon, MessageCircle, Printer } from 'lucide-react';
 import {
   InvoiceTemplate,
   type InvoiceTemplateFormat,
 } from '@/components/invoice/InvoiceTemplate';
+import { PrintPreviewModal } from '@/components/invoice/PrintPreviewModal';
+import { printElementCleanly } from '@/lib/bill-print';
 import { downloadElementAsPdf, downloadElementAsPng, renderElementToPdfBlob } from '@/lib/invoice-export';
 import { formatINR } from '@/lib/format';
 import { sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
@@ -24,6 +26,7 @@ export default function InvoiceDetailPage() {
   const [reloadTick, setReloadTick] = useState(0);
   const [format, setFormat] = useState<InvoiceTemplateFormat>('a4');
   const [exporting, setExporting] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -87,6 +90,13 @@ export default function InvoiceDetailPage() {
 
   const getExportWidth = () =>
     format === 'thermal_58' ? 228 : format === 'thermal_80' ? 308 : format === 'a5' ? 590 : 840;
+
+  const handlePrint = () => {
+    void printElementCleanly(getCaptureElement(), {
+      title: `Invoice ${String(sale.invoice_number)}`,
+      format,
+    });
+  };
 
   const handlePhoto = async () => {
     const el = getCaptureElement();
@@ -165,7 +175,10 @@ export default function InvoiceDetailPage() {
               <Button variant="emerald" size="sm" onClick={handleWhatsAppPdf} disabled={exporting}>
                 <MessageCircle className="h-3.5 w-3.5" /> {exporting ? 'Preparing...' : 'WhatsApp + PDF'}
               </Button>
-              <Button size="sm" onClick={() => window.print()}>
+              <Button variant="outline" size="sm" onClick={() => setPreviewOpen(true)}>
+                <Eye className="h-3.5 w-3.5" /> Print Preview
+              </Button>
+              <Button size="sm" onClick={handlePrint}>
                 <Printer className="h-3.5 w-3.5" /> Print
               </Button>
             </>
@@ -197,10 +210,24 @@ export default function InvoiceDetailPage() {
         </Card>
       </div>
 
-      {/* Scroll-safe preview container for mobile */}
-      <div ref={sheetRef} className="overflow-x-auto pb-4">
+      {/* Clean paper stage on screen (no dark margins around the bill) */}
+      <div
+        ref={sheetRef}
+        className="overflow-x-auto rounded-2xl bg-slate-100 dark:bg-slate-200/95 p-2 sm:p-5 border border-surface-border print:bg-white print:p-0 print:border-0"
+      >
         <InvoiceTemplate data={exportPayload} format={format} design="classic" />
       </div>
+
+      <PrintPreviewModal
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        title={`Print Preview — Invoice ${String(sale.invoice_number)}`}
+        format={format}
+        onFormatChange={setFormat}
+        onPrint={handlePrint}
+      >
+        <InvoiceTemplate data={exportPayload} format={format} design="classic" />
+      </PrintPreviewModal>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { BRAND } from './constants';
 import { amountInIndianWords, buildWhatsAppLink, formatDateIST, formatDateTimeIST } from './format';
+import { formatPrintOrderItemDims, parseOrderItemsFromRecord } from './print-order-items';
 
 export type WhatsAppShareResult =
   | { mode: 'shared' }
@@ -206,6 +207,16 @@ export function buildOrderPdfBlob(
     biz
   );
 
+  const orderItems = parseOrderItemsFromRecord(order);
+  const itemsSummary = orderItems.length > 1
+    ? orderItems
+        .map(
+          (it, idx) =>
+            `${idx + 1}. ${it.serviceType} (${it.dimensions || formatPrintOrderItemDims(it)}) x${it.qty} = Rs. ${Number(it.lineTotalRupees || 0).toFixed(2)}`
+        )
+        .join('\n')
+    : `${String(order.service_type || '')} (${String(order.dimensions || 'Standard')}) | Qty: ${String(order.qty || 1)}`;
+
   autoTable(doc, {
     startY: 118,
     margin: { left: 28, right: 28 },
@@ -213,8 +224,7 @@ export function buildOrderPdfBlob(
     head: [['Detail', 'Value']],
     body: [
       ['Customer', `${String(order.customer_name || '')}${order.customer_mobile ? ` (${order.customer_mobile})` : ''}`],
-      ['Service / Job', String(order.service_type || '')],
-      ['Size / Qty', `${String(order.dimensions || 'Standard')}  |  Qty: ${String(order.qty || 1)}`],
+      [orderItems.length > 1 ? `Items (${orderItems.length})` : 'Service / Job', itemsSummary],
       ['Material', String(order.material || '-')],
       ['Delivery Date', `${formatDateIST(String(order.delivery_date || ''))} ${String(order.delivery_time || '')}`.trim()],
       ['Total Amount', pdfRupees(Number(order.order_amount_paise || 0))],

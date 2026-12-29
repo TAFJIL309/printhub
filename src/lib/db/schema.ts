@@ -844,6 +844,7 @@ CREATE TABLE IF NOT EXISTS print_orders (
   assigned_operator_id TEXT,
   machine_id TEXT,
   customer_approved INTEGER NOT NULL DEFAULT 0,
+  items_json TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   UNIQUE (business_id, order_number)

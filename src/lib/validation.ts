@@ -220,6 +220,26 @@ export const printOrderSchema = z
     assignedDesignerId: z.string().nullable().optional(),
     assignedOperatorId: z.string().nullable().optional(),
     machineId: z.string().nullable().optional(),
+    items: z
+      .array(
+        z.object({
+          serviceId: z.string().nullable().optional(),
+          serviceType: z.string().min(1),
+          material: z.string().optional(),
+          printQuality: z.string().optional(),
+          widthFt: z.number().nonnegative().default(0),
+          heightFt: z.number().nonnegative().default(0),
+          qty: z.number().positive().default(1),
+          ratePerUnit: z.number().nonnegative().default(0),
+          isAreaMode: z.boolean().default(true),
+          designChargeRupees: z.number().nonnegative().default(0),
+          extraChargeRupees: z.number().nonnegative().default(0),
+          lineTotalRupees: z.number().nonnegative().optional(),
+          dimensions: z.string().optional(),
+          isCustomService: z.boolean().optional(),
+        })
+      )
+      .optional(),
   })
   .refine(
     (d) => Boolean((d.customerId && d.customerId.trim()) || (d.customerName && d.customerName.trim().length >= 2)),

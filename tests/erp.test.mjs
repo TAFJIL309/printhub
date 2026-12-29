@@ -17,6 +17,13 @@ const { deleteCustomerSafe } = await import('../src/lib/db/customer-delete.ts');
 const { resetErpDatabase } = await import('../src/lib/db/full-reset.ts');
 const { getBalanceSheet, getTrialBalance, getProfitAndLoss } = await import('../src/lib/db/accounting.ts');
 const { answerBusinessQuery } = await import('../src/lib/ai-engine.ts');
+const {
+  computePrintOrderItemArea,
+  computePrintOrderItemTotal,
+  formatPrintOrderItemDims,
+  parseOrderItemsFromRecord,
+  summarizePrintOrderItems,
+} = await import('../src/lib/print-order-items.ts');
 
 test('Currency math uses exact integer paise & Indian formatting', () => {
   assert.equal(toPaise(1245.5), 124550);
@@ -524,4 +531,124 @@ test('resetErpDatabase enforces Owner, reason, double confirmation, phrase, and 
   const auditRow = rawDb.prepare("SELECT action, details_json FROM audit_logs WHERE business_id = 'demo-biz-0001' ORDER BY created_at DESC LIMIT 1").get();
   assert.equal(auditRow.action, 'FULL_ERP_RESET');
   assert.match(auditRow.details_json, /Clean delivery reset for client/);
+});
+
+test('Multi-item Flex/Print Order helpers and 5-item invoice conversion compute exact totals', async () => {
+  // Blank area item without width/height should stay ₹0 until dimensions entered
+  const blankArea = {
+    serviceType: 'Flex Banner Printing',
+    widthFt: 0,
+    heightFt: 0,
+    qty: 1,
+    ratePerUnit: 15,
+    isAreaMode: true,
+    designChargeRupees: 0,
+    extraChargeRupees: 0,
+  };
+  assert.equal(computePrintOrderItemTotal(blankArea), 0);
+  assert.equal(formatPrintOrderItemDims(blankArea), '');
+
+  const fiveFlexItems = [
+    { serviceType: 'Flex Banner Printing', material: 'Frontlit 240 GSM', printQuality: 'Star', widthFt: 6, heightFt: 4, qty: 2, ratePerUnit: 15, isAreaMode: true, designChargeRupees: 50, extraChargeRupees: 0 },
+    { serviceType: 'Flex Banner Printing', material: 'Frontlit 240 GSM', printQuality: 'Star', widthFt: 10, heightFt: 5, qty: 3, ratePerUnit: 15, isAreaMode: true, designChargeRupees: 0, extraChargeRupees: 100 },
+    { serviceType: 'Backlit Flex', material: 'Backlit', printQuality: 'Star', widthFt: 8, heightFt: 3, qty: 5, ratePerUnit: 30, isAreaMode: true, designChargeRupees: 0, extraChargeRupees: 0 },
+    { serviceType: 'Roll-Up Standee', material: 'Standee Frame', printQuality: 'Standard', widthFt: 0, heightFt: 0, qty: 4, ratePerUnit: 850, isAreaMode: false, designChargeRupees: 0, extraChargeRupees: 0 },
+    { serviceType: 'Election / Rally Flag', material: 'Star Flex', printQuality: 'Medium', widthFt: 2, heightFt: 1.5, qty: 20, ratePerUnit: 12, isAreaMode: true, designChargeRupees: 0, extraChargeRupees: 0 },
+  ].map((it) => ({
+    ...it,
+    dimensions: formatPrintOrderItemDims(it),
+    lineTotalRupees: computePrintOrderItemTotal(it),
+  }));
+
+  // Item totals:
+  // #1: 48 * 15 + 50 = 770
+  // #2: 150 * 15 + 100 = 2350
+  // #3: 120 * 30 = 3600
+  // #4: 4 * 850 = 3400
+  // #5: 60 * 12 = 720
+  // Sum = 10840, Qty = 2+3+5+4+20 = 34, Area = 48+150+120+0+60 = 378
+  assert.deepEqual(
+    fiveFlexItems.map((it) => it.lineTotalRupees),
+    [770, 2350, 3600, 3400, 720]
+  );
+  assert.equal(computePrintOrderItemArea(fiveFlexItems[4]), 60);
+
+  const summary = summarizePrintOrderItems(fiveFlexItems);
+  assert.equal(summary.primaryServiceType, 'Flex Banner Printing (+4 more)');
+  assert.equal(summary.summaryDimensions, '5 items · 378 sq.ft');
+  assert.equal(summary.totalQty, 34);
+  assert.equal(summary.totalAreaSqFt, 378);
+  assert.equal(summary.totalAmountRupees, 10840);
+
+  // Persist into SQLite print_orders.items_json and parse back
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+  const walkin = rawDb.prepare("SELECT id FROM customers WHERE business_id = 'demo-biz-0001' AND is_walkin = 1 LIMIT 1").get();
+  const orderId = 'test-multi-flex-001';
+  rawDb
+    .prepare(
+      `INSERT INTO print_orders (
+        id, business_id, branch_id, customer_id, order_number,
+        service_type, dimensions, qty, items_json,
+        order_amount_paise, advance_paise, remaining_paise, status
+      ) VALUES (?, 'demo-biz-0001', 'demo-br-barhi', ?, 'PO-MULTI-1',
+        ?, ?, ?, ?, ?, 0, ?, 'new_order')`
+    )
+    .run(
+      orderId,
+      walkin.id,
+      summary.primaryServiceType,
+      summary.summaryDimensions,
+      summary.totalQty,
+      JSON.stringify(fiveFlexItems),
+      summary.totalAmountRupees * 100,
+      summary.totalAmountRupees * 100
+    );
+
+  const stored = rawDb.prepare('SELECT * FROM print_orders WHERE id = ?').get(orderId);
+  const reparsed = parseOrderItemsFromRecord(stored);
+  assert.equal(reparsed.length, 5);
+  assert.equal(reparsed[4].qty, 20);
+  assert.equal(reparsed[1].extraChargeRupees, 100);
+
+  // Convert all 5 flex items into separate invoice sale_items
+  const saleRes = await completeSaleAtomic(db, {
+    businessId: 'demo-biz-0001',
+    branchId: 'demo-br-barhi',
+    customerId: walkin.id,
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    isGstInvoice: false,
+    taxInclusive: false,
+    overallDiscountRupees: 0,
+    overallDiscountPercent: 0,
+    deliveryChargeRupees: 0,
+    designChargeRupees: 0,
+    installationChargeRupees: 0,
+    additionalChargesRupees: 0,
+    applyRoundOff: true,
+    idempotencyKey: 'test-multi-flex-sale-001',
+    createPrintJob: false,
+    items: reparsed.map((it) => {
+      const area = computePrintOrderItemArea(it);
+      return {
+        itemType: 'service',
+        itemId: it.serviceId || undefined,
+        itemName: `${it.serviceType}${it.printQuality ? ` (${it.printQuality})` : ''}`,
+        widthFt: it.widthFt,
+        heightFt: it.heightFt,
+        areaSqFt: area,
+        qty: Math.max(1, it.qty),
+        unitPriceRupees: it.ratePerUnit,
+        discountRupees: 0,
+        taxRate: 0,
+        extraChargesRupees: Number(it.designChargeRupees || 0) + Number(it.extraChargeRupees || 0),
+      };
+    }),
+    payments: [{ method: 'cash', amountRupees: 10840 }],
+  });
+
+  assert.equal(saleRes.grandTotalPaise, 1084000);
+  const lineCount = rawDb.prepare('SELECT COUNT(*) AS c FROM sale_items WHERE sale_id = ?').get(saleRes.saleId).c;
+  assert.equal(lineCount, 5);
 });

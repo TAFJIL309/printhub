@@ -221,13 +221,31 @@ svg.lucide {
   margin: 8mm;
 }
 @media print {
-  html, body {
+  html,
+  html.dark,
+  body,
+  body > div,
+  .min-h-screen,
+  .erp-main {
     background: #FFFFFF !important;
-    color: #000000 !important;
+    background-color: #FFFFFF !important;
+    background-image: none !important;
+    color: #0F172A !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    display: block !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
-  .no-print {
+  .no-print,
+  aside,
+  header,
+  nav {
     display: none !important;
   }
   .print-only-area {
@@ -239,6 +257,7 @@ svg.lucide {
     width: 100% !important;
     max-width: none !important;
     background: #FFFFFF !important;
+    background-color: #FFFFFF !important;
     color: #0F172A !important;
   }
   .thermal-58 {

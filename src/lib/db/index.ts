@@ -28,6 +28,10 @@ export function getDb(mode: WorkspaceMode = 'demo'): DatabaseSync {
   const dbPath = getDbFilePath(mode);
   const db = new DatabaseSync(dbPath);
   db.exec(SQLITE_SCHEMA);
+  const poCols = db.prepare('PRAGMA table_info(print_orders)').all() as Array<{ name: string }>;
+  if (!poCols.some((c) => c.name === 'items_json')) {
+    db.exec('ALTER TABLE print_orders ADD COLUMN items_json TEXT');
+  }
   db.exec(`
     PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = 5000;

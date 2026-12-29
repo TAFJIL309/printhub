@@ -10,6 +10,12 @@ import {
   nextPrintOrderNumber,
   nextTableCode,
 } from '@/lib/db/sequences';
+import {
+  computePrintOrderItemTotal,
+  formatPrintOrderItemDims,
+  summarizePrintOrderItems,
+  type PrintOrderItemEntry,
+} from '@/lib/print-order-items';
 import { getErrorMessage } from '@/lib/http';
 
 export async function GET(req: Request) {
@@ -127,9 +133,45 @@ export async function POST(req: Request) {
         customerCreated = true;
       }
 
+      const normalizedItems: PrintOrderItemEntry[] =
+        Array.isArray(d.items) && d.items.length > 0
+          ? d.items.map((it) => {
+              const entry: PrintOrderItemEntry = {
+                serviceId: it.serviceId || null,
+                serviceType: it.serviceType.trim() || d.serviceType,
+                material: it.material || d.material || undefined,
+                printQuality: it.printQuality || undefined,
+                widthFt: Number(it.widthFt || 0),
+                heightFt: Number(it.heightFt || 0),
+                qty: Math.max(1, Number(it.qty || 1)),
+                ratePerUnit: Number(it.ratePerUnit || 0),
+                isAreaMode: Boolean(it.isAreaMode),
+                designChargeRupees: Number(it.designChargeRupees || 0),
+                extraChargeRupees: Number(it.extraChargeRupees || 0),
+                dimensions: it.dimensions,
+                isCustomService: Boolean(it.isCustomService),
+              };
+              return {
+                ...entry,
+                dimensions: entry.dimensions?.trim() || formatPrintOrderItemDims(entry),
+                lineTotalRupees:
+                  it.lineTotalRupees !== undefined
+                    ? Number(it.lineTotalRupees)
+                    : computePrintOrderItemTotal(entry),
+              };
+            })
+          : [];
+
+      const summary = summarizePrintOrderItems(normalizedItems);
       const orderNumber = await nextPrintOrderNumber(db, auth.user.businessId);
       const orderId = crypto.randomUUID();
-      const amtPaise = toPaise(d.orderAmountRupees);
+      const effectiveOrderRupees =
+        normalizedItems.length > 0
+          ? d.orderAmountRupees > 0
+            ? d.orderAmountRupees
+            : summary.totalAmountRupees
+          : d.orderAmountRupees;
+      const amtPaise = toPaise(effectiveOrderRupees);
       const splitPays = (d.advancePayments || []).filter((p) => Number(p.amountRupees) > 0);
       const rawAdvPaise =
         splitPays.length > 0
@@ -138,12 +180,57 @@ export async function POST(req: Request) {
       const advPaise = Math.min(amtPaise, rawAdvPaise);
       const remPaise = Math.max(0, amtPaise - advPaise);
 
+      const finalServiceType =
+        normalizedItems.length > 0 ? summary.primaryServiceType : d.serviceType;
+      const finalDimensions =
+        normalizedItems.length > 0
+          ? summary.summaryDimensions
+          : d.dimensions || (d.widthFt && d.heightFt ? `${d.widthFt} × ${d.heightFt} ft` : null);
+      const finalWidthFt =
+        normalizedItems.length === 1
+          ? normalizedItems[0].widthFt || null
+          : normalizedItems.length > 1
+          ? null
+          : d.widthFt || null;
+      const finalHeightFt =
+        normalizedItems.length === 1
+          ? normalizedItems[0].heightFt || null
+          : normalizedItems.length > 1
+          ? null
+          : d.heightFt || null;
+      const finalQty = normalizedItems.length > 0 ? summary.totalQty : d.qty;
+      const itemsJson = normalizedItems.length > 0 ? JSON.stringify(normalizedItems) : null;
+
       await db
         .prepare(
-          `INSERT INTO print_orders (id, business_id, branch_id, customer_id, service_id, order_number, service_type, dimensions, width_ft, height_ft, qty, delivery_date, delivery_time, priority, status, material, instructions, order_amount_paise, advance_paise, remaining_paise, assigned_designer_id, assigned_operator_id, machine_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new_order', ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO print_orders (id, business_id, branch_id, customer_id, service_id, order_number, service_type, dimensions, width_ft, height_ft, qty, delivery_date, delivery_time, priority, status, material, instructions, order_amount_paise, advance_paise, remaining_paise, assigned_designer_id, assigned_operator_id, machine_id, items_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new_order', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
-        .run(orderId, auth.user.businessId, branchId, customerId, d.serviceId || null, orderNumber, d.serviceType, d.dimensions || (d.widthFt && d.heightFt ? `${d.widthFt} × ${d.heightFt} ft` : null), d.widthFt || null, d.heightFt || null, d.qty, d.deliveryDate || null, d.deliveryTime || null, d.priority, d.material || null, d.instructions || null, amtPaise, advPaise, remPaise, d.assignedDesignerId || null, d.assignedOperatorId || null, d.machineId || null);
+        .run(
+          orderId,
+          auth.user.businessId,
+          branchId,
+          customerId,
+          normalizedItems[0]?.serviceId || d.serviceId || null,
+          orderNumber,
+          finalServiceType,
+          finalDimensions || null,
+          finalWidthFt,
+          finalHeightFt,
+          finalQty,
+          d.deliveryDate || null,
+          d.deliveryTime || null,
+          d.priority,
+          normalizedItems[0]?.material || d.material || null,
+          d.instructions || null,
+          amtPaise,
+          advPaise,
+          remPaise,
+          d.assignedDesignerId || null,
+          d.assignedOperatorId || null,
+          d.machineId || null,
+          itemsJson
+        );
 
       const jobCardNumber = `JC-${orderNumber}`;
       await db

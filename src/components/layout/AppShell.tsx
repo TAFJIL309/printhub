@@ -340,7 +340,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="min-h-screen flex bg-surface">
+    <div className="min-h-screen flex bg-surface print:bg-white print:block">
       {/* Desktop Sidebar */}
       <aside
         className={cn(
@@ -465,7 +465,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main Content Column */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 print:bg-white print:block">
         {/* Top Sticky Header */}
         <header className="sticky top-0 z-20 h-[56px] bg-surface-card border-b border-surface-border px-3 sm:px-5 flex items-center gap-2 sm:gap-2.5 no-print">
           <button

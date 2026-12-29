@@ -10,6 +10,7 @@ import {
   Copy,
   Eye,
   MessageCircle,
+  Minus,
   Paperclip,
   Phone,
   Plus,
@@ -26,6 +27,14 @@ import {
 } from 'lucide-react';
 import { PRINT_ORDER_STATUSES } from '@/lib/constants';
 import { buildUpiUri, formatDateIST, formatINR, todayISOIST, toPaise } from '@/lib/format';
+import {
+  type PrintOrderItemEntry,
+  computePrintOrderItemArea,
+  computePrintOrderItemTotal,
+  formatPrintOrderItemDims,
+  parseOrderItemsFromRecord,
+  summarizePrintOrderItems,
+} from '@/lib/print-order-items';
 import { buildOrderPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
 import { QrCodeImage } from '@/components/common/QrCodeCanvas';
@@ -90,27 +99,57 @@ export default function PrintOrdersPage() {
   const [customerSearchOpen, setCustomerSearchOpen] = useState(false);
   const [linkedCustomer, setLinkedCustomer] = useState<CustomerRow | null>(null);
   const [designFile, setDesignFile] = useState<File | null>(null);
-  const [designChargeRupees, setDesignChargeRupees] = useState(0);
-  const [extraChargeRupees, setExtraChargeRupees] = useState(0);
   const [advanceMode, setAdvanceMode] = useState<'cash' | 'upi' | 'bank_transfer'>('cash');
   const [advanceAmountRupees, setAdvanceAmountRupees] = useState(0);
-  const [printQuality, setPrintQuality] = useState('Star');
-  const [ratePerSqFt, setRatePerSqFt] = useState(15);
-  const [isAreaMode, setIsAreaMode] = useState(true);
-  const [isCustomService, setIsCustomService] = useState(false);
-  const [savingRate, setSavingRate] = useState(false);
+  const [savingRateIdx, setSavingRateIdx] = useState<number | null>(null);
+
+  const createBlankOrderItem = useCallback((seed?: Partial<PrintOrderItemEntry>): PrintOrderItemEntry => {
+    const item: PrintOrderItemEntry = {
+      serviceId: seed?.serviceId ?? null,
+      serviceType: seed?.serviceType ?? 'Flex Banner Printing',
+      material: seed?.material ?? 'Frontlit Flex 240 GSM',
+      printQuality: seed?.printQuality ?? 'Star',
+      widthFt: seed?.widthFt ?? 0,
+      heightFt: seed?.heightFt ?? 0,
+      qty: seed?.qty ?? 1,
+      ratePerUnit: seed?.ratePerUnit ?? 15,
+      isAreaMode: seed?.isAreaMode ?? true,
+      designChargeRupees: seed?.designChargeRupees ?? 0,
+      extraChargeRupees: seed?.extraChargeRupees ?? 0,
+      dimensions: seed?.dimensions ?? '',
+      isCustomService: seed?.isCustomService ?? false,
+    };
+    return {
+      ...item,
+      dimensions: formatPrintOrderItemDims(item),
+      lineTotalRupees:
+        seed?.lineTotalRupees !== undefined ? seed.lineTotalRupees : computePrintOrderItemTotal(item),
+    };
+  }, []);
+
+  const [jobItems, setJobItems] = useState<PrintOrderItemEntry[]>(() => [
+    {
+      serviceId: null,
+      serviceType: 'Flex Banner Printing',
+      material: 'Frontlit Flex 240 GSM',
+      printQuality: 'Star',
+      widthFt: 0,
+      heightFt: 0,
+      qty: 1,
+      ratePerUnit: 15,
+      isAreaMode: true,
+      designChargeRupees: 0,
+      extraChargeRupees: 0,
+      lineTotalRupees: 0,
+      dimensions: '',
+      isCustomService: false,
+    },
+  ]);
 
   const [form, setForm] = useState({
-    serviceId: '' as string,
     customerName: '',
     customerMobile: '',
     customerAddress: '',
-    serviceType: 'Flex Banner Printing',
-    material: 'Frontlit Flex 240 GSM',
-    widthFt: 0,
-    heightFt: 0,
-    qty: 0,
-    dimensions: '',
     deliveryDate: today,
     priority: 'normal',
     orderAmountRupees: 0,
@@ -192,31 +231,34 @@ export default function PrintOrdersPage() {
       const note = qs.get('note');
       const advParam = Number(qs.get('adv'));
       const payModeParam = qs.get('payMode');
-      if (qual) setPrintQuality(qual);
       if (payModeParam === 'cash' || payModeParam === 'upi' || payModeParam === 'bank_transfer') {
         setAdvanceMode(payModeParam);
       }
       if (advParam >= 0 && qs.has('adv')) {
         setAdvanceAmountRupees(amt > 0 ? Math.min(amt, advParam) : advParam);
       }
-      if (rateParam > 0) setRatePerSqFt(rateParam);
-      if (w || h || qty || amt || mat || svc || note) {
-        if (w > 0 && h > 0) setIsAreaMode(true);
-        else if (qs.has('amt') && (!w || !h)) setIsAreaMode(false);
+      if (w || h || qty || rateParam || amt || mat || qual || svc || note) {
+        const useArea = w > 0 && h > 0 ? true : qs.has('amt') && (!w || !h) ? false : true;
+        const firstItem = createBlankOrderItem({
+          serviceType: svc || 'Flex Banner Printing',
+          material: mat || 'Frontlit Flex 240 GSM',
+          printQuality: qual || 'Star',
+          widthFt: w > 0 ? w : 0,
+          heightFt: h > 0 ? h : 0,
+          qty: qty > 0 ? qty : 1,
+          ratePerUnit: rateParam > 0 ? rateParam : 15,
+          isAreaMode: useArea,
+          lineTotalRupees: qs.has('amt') && amt >= 0 ? amt : undefined,
+        });
+        setJobItems([firstItem]);
         setForm((prev) => ({
           ...prev,
-          widthFt: w > 0 ? w : prev.widthFt,
-          heightFt: h > 0 ? h : prev.heightFt,
-          qty: qty > 0 ? qty : prev.qty,
-          orderAmountRupees: qs.has('amt') && amt >= 0 ? amt : prev.orderAmountRupees,
-          material: mat || prev.material,
-          serviceType: svc || prev.serviceType,
-          dimensions: w > 0 && h > 0 ? `${w} × ${h} ft (${Number((w * h * (qty > 0 ? qty : 1)).toFixed(2))} sq.ft)` : prev.dimensions,
+          orderAmountRupees: qs.has('amt') && amt >= 0 ? amt : Number(firstItem.lineTotalRupees || 0),
           instructions: note || prev.instructions,
         }));
       }
     }
-  }, [loadOrders, loadCustomers, loadServices]);
+  }, [loadOrders, loadCustomers, loadServices, createBlankOrderItem]);
 
   // Shortcut Alt+N inside /orders opens studio tab immediately
   useEffect(() => {
@@ -310,56 +352,104 @@ export default function PrintOrdersPage() {
     setAdvanceAmountRupees((prev) => (prev > t ? t : Math.max(0, prev)));
   };
 
-  const applyDimensionsAndRate = (
-    w: number,
-    h: number,
-    q: number,
-    rate: number,
-    design = designChargeRupees,
-    extra = extraChargeRupees,
-    areaMode = isAreaMode
-  ) => {
-    const useArea = areaMode && w > 0 && h > 0;
-    const hasDims = useArea || q > 0;
-    const safeQty = q > 0 ? q : useArea ? 1 : 0;
-    const totalArea = Number((w * h * (safeQty || 1)).toFixed(2));
-    const baseTotal = !hasDims ? 0 : useArea ? totalArea * rate : safeQty * rate;
-    const calcTotal = Math.round((baseTotal + Math.max(0, design) + Math.max(0, extra)) * 100) / 100;
-    setRatePerSqFt(rate);
-    setDesignChargeRupees(design);
-    setExtraChargeRupees(extra);
+  const syncOrderTotalFromItems = (nextItems: PrintOrderItemEntry[]) => {
+    const summary = summarizePrintOrderItems(nextItems);
     setForm((prev) => ({
       ...prev,
-      widthFt: w,
-      heightFt: h,
-      qty: q,
-      dimensions: useArea ? `${w} × ${h} ft (${totalArea} sq.ft)` : '',
-      orderAmountRupees: calcTotal,
+      orderAmountRupees: summary.totalAmountRupees,
     }));
-    clampAdvanceToTotal(calcTotal);
+    clampAdvanceToTotal(summary.totalAmountRupees);
   };
 
-  const matchedDbService = useMemo(
-    () =>
-      services.find((s) => (form.serviceId && s.id === form.serviceId) || s.name.toLowerCase() === form.serviceType.trim().toLowerCase()) || null,
-    [services, form.serviceId, form.serviceType]
-  );
-  const dbRateRupees = matchedDbService ? Number(matchedDbService.selling_price_paise || 0) / 100 : null;
-  const rateDiffersFromDb = dbRateRupees !== null && Math.abs(dbRateRupees - ratePerSqFt) > 0.001;
+  const updateJobItem = (index: number, patch: Partial<PrintOrderItemEntry>) => {
+    setJobItems((prev) => {
+      const next = prev.map((it, idx) => {
+        if (idx !== index) return it;
+        const merged: PrintOrderItemEntry = {
+          ...it,
+          ...patch,
+        };
+        if (patch.widthFt !== undefined || patch.heightFt !== undefined) {
+          if (merged.widthFt > 0 && merged.heightFt > 0) merged.isAreaMode = true;
+          else if (merged.widthFt === 0 && merged.heightFt === 0 && patch.isAreaMode === undefined) {
+            // Preserve non-area mode for piece-priced services; keep area mode if service is area-based
+          }
+        }
+        merged.dimensions = formatPrintOrderItemDims(merged);
+        merged.lineTotalRupees = computePrintOrderItemTotal(merged);
+        return merged;
+      });
+      syncOrderTotalFromItems(next);
+      return next;
+    });
+  };
 
-  const saveOrderRateToDb = async () => {
-    setSavingRate(true);
+  const addJobItem = () => {
+    setJobItems((prev) => {
+      const last = prev[prev.length - 1];
+      const nextItem = createBlankOrderItem({
+        serviceId: last?.serviceId ?? null,
+        serviceType: last?.serviceType ?? 'Flex Banner Printing',
+        material: last?.material ?? 'Frontlit Flex 240 GSM',
+        printQuality: last?.printQuality ?? 'Star',
+        ratePerUnit: last?.ratePerUnit ?? 15,
+        isAreaMode: last?.isAreaMode ?? true,
+        widthFt: 0,
+        heightFt: 0,
+        qty: 1,
+        designChargeRupees: 0,
+        extraChargeRupees: 0,
+        isCustomService: last?.isCustomService ?? false,
+      });
+      const next = [...prev, nextItem];
+      syncOrderTotalFromItems(next);
+      return next;
+    });
+  };
+
+  const duplicateJobItem = (index: number) => {
+    setJobItems((prev) => {
+      const src = prev[index];
+      if (!src) return prev;
+      const copy = createBlankOrderItem({ ...src });
+      const next = [...prev.slice(0, index + 1), copy, ...prev.slice(index + 1)];
+      syncOrderTotalFromItems(next);
+      return next;
+    });
+  };
+
+  const removeJobItem = (index: number) => {
+    setJobItems((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((_, idx) => idx !== index);
+      syncOrderTotalFromItems(next);
+      return next;
+    });
+  };
+
+  const getMatchedDbService = (item: PrintOrderItemEntry) =>
+    services.find(
+      (s) =>
+        (item.serviceId && s.id === item.serviceId) ||
+        s.name.toLowerCase() === item.serviceType.trim().toLowerCase()
+    ) || null;
+
+  const saveOrderRateToDb = async (index: number) => {
+    const item = jobItems[index];
+    if (!item) return;
+    const matched = getMatchedDbService(item);
+    setSavingRateIdx(index);
     try {
       const res = await fetch('/api/services', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          id: matchedDbService?.id || undefined,
-          name: form.serviceType.trim() || 'Flex Banner Printing',
-          materialType: form.material || form.serviceType.trim(),
-          pricingUnit: isAreaMode ? 'sq_ft' : 'piece',
-          sellingPriceRupees: ratePerSqFt,
-          isAreaBased: isAreaMode,
+          id: matched?.id || undefined,
+          name: item.serviceType.trim() || 'Flex Banner Printing',
+          materialType: item.material || item.serviceType.trim(),
+          pricingUnit: item.isAreaMode ? 'sq_ft' : 'piece',
+          sellingPriceRupees: item.ratePerUnit,
+          isAreaBased: item.isAreaMode,
         }),
       });
       const d = await res.json();
@@ -368,58 +458,51 @@ export default function PrintOrdersPage() {
         return;
       }
       toast({
-        title: `DB Rate updated: ₹${ratePerSqFt}/${isAreaMode ? 'sq.ft' : 'unit'}`,
+        title: `DB Rate updated: ₹${item.ratePerUnit}/${item.isAreaMode ? 'sq.ft' : 'unit'}`,
         description: `Old rate replaced for "${d.name}".`,
         tone: 'success',
       });
       loadServices();
     } finally {
-      setSavingRate(false);
+      setSavingRateIdx(null);
     }
   };
 
-  // #5 — 1-Tap Counter Preset / Service select
-  const applyPreset = (s: ServiceRow, silent = false) => {
+  // #5 — 1-Tap Counter Preset / Service select per item
+  const applyPresetToItem = (index: number, s: ServiceRow, silent = false) => {
     const price = Number(s.selling_price_paise || 0) / 100;
     const isArea = Boolean(s.is_area_based) || s.pricing_unit === 'sq_ft';
-    setIsCustomService(false);
-    setIsAreaMode(isArea);
-    setRatePerSqFt(price);
-    setForm((prev) => {
-      const nextQty = isArea ? prev.qty : prev.qty > 0 ? prev.qty : 1;
-      const hasArea = isArea && prev.widthFt > 0 && prev.heightFt > 0;
-      const totalArea = hasArea ? Number((prev.widthFt * prev.heightFt * (nextQty || 1)).toFixed(2)) : 0;
-      const baseTotal = isArea ? (hasArea ? totalArea * price : 0) : nextQty * price;
-      return {
-        ...prev,
-        serviceId: s.id,
-        serviceType: s.name,
-        material: s.material_type || s.name,
-        qty: nextQty,
-        dimensions: hasArea ? `${prev.widthFt} × ${prev.heightFt} ft (${totalArea} sq.ft)` : isArea ? '' : `${nextQty} ${s.pricing_unit.replace('_', ' ')}`,
-        orderAmountRupees: Math.round((baseTotal + designChargeRupees + extraChargeRupees) * 100) / 100,
-        instructions: `DB Rate: ₹${price}/${s.pricing_unit.replace('_', ' ')}`,
-      };
+    const current = jobItems[index];
+    const nextQty = current && current.qty > 0 ? current.qty : 1;
+    updateJobItem(index, {
+      serviceId: s.id,
+      serviceType: s.name,
+      material: s.material_type || s.name,
+      ratePerUnit: price,
+      isAreaMode: isArea,
+      isCustomService: false,
+      qty: nextQty,
     });
     if (!silent) {
-      toast({ title: `Selected: ${s.name} (₹${price}/${s.pricing_unit.replace('_', ' ')})`, tone: 'info' });
+      toast({ title: `Item #${index + 1}: ${s.name} (₹${price}/${s.pricing_unit.replace('_', ' ')})`, tone: 'info' });
     }
   };
 
-  // #3 — 1-Click Repeat Old Order
+  // #3 — 1-Click Repeat Old Order (restores single or unlimited multi-item orders)
   const handleRepeatOrder = (o: Record<string, unknown>) => {
-    const w = Number(o.width_ft || 0);
-    const h = Number(o.height_ft || 0);
-    const q = Math.max(1, Number(o.qty || 1));
+    const parsed = parseOrderItemsFromRecord(o).map((it) => {
+      const svcMatch = services.find(
+        (s) =>
+          (it.serviceId && s.id === it.serviceId) ||
+          s.name.toLowerCase() === it.serviceType.trim().toLowerCase()
+      );
+      return createBlankOrderItem({
+        ...it,
+        serviceId: it.serviceId || svcMatch?.id || null,
+        isCustomService: !svcMatch,
+      });
+    });
     const amt = Number(o.order_amount_paise || 0) / 100;
-    const area = w * h * q;
-    const useArea = w > 0 && h > 0;
-    const svcMatch = services.find(
-      (s) => (o.service_id && s.id === String(o.service_id)) || s.name.toLowerCase() === String(o.service_type || '').toLowerCase()
-    );
-    setIsCustomService(!svcMatch);
-    setIsAreaMode(useArea);
-    setRatePerSqFt(useArea && area > 0 ? Number((amt / area).toFixed(2)) : Number((amt / q).toFixed(2)));
     setLinkedCustomer(
       customers.find((c) => c.id === String(o.customer_id)) || {
         id: String(o.customer_id || ''),
@@ -428,17 +511,11 @@ export default function PrintOrdersPage() {
         address: o.customer_address ? String(o.customer_address) : null,
       }
     );
+    setJobItems(parsed.length > 0 ? parsed : [createBlankOrderItem()]);
     setForm({
-      serviceId: String(o.service_id || ''),
       customerName: String(o.customer_name || ''),
       customerMobile: String(o.customer_mobile || ''),
       customerAddress: String(o.customer_address || ''),
-      serviceType: String(o.service_type || 'Flex Banner Printing'),
-      material: String(o.material || ''),
-      widthFt: w,
-      heightFt: h,
-      qty: q,
-      dimensions: String(o.dimensions || ''),
       deliveryDate: today,
       priority: String(o.priority || 'normal'),
       orderAmountRupees: amt,
@@ -447,12 +524,14 @@ export default function PrintOrdersPage() {
       instructions: String(o.instructions || ''),
     });
     setDesignFile(null);
-    setDesignChargeRupees(0);
-    setExtraChargeRupees(0);
     setAdvanceAmountRupees(0);
     setAdvanceMode('cash');
     setActiveTab('studio');
-    toast({ title: `Copied ${String(o.order_number)} for repeat!`, description: 'Adjust qty/date and save.', tone: 'info' });
+    toast({
+      title: `Copied ${String(o.order_number)} (${parsed.length} item${parsed.length === 1 ? '' : 's'})!`,
+      description: 'Adjust qty/size/date and save.',
+      tone: 'info',
+    });
   };
 
   const handleWhatsAppOrder = async (o: Record<string, unknown>, stLabel: string) => {
@@ -479,6 +558,7 @@ export default function PrintOrdersPage() {
     }
   };
 
+  const itemsSummary = useMemo(() => summarizePrintOrderItems(jobItems), [jobItems]);
   const totalRupeesOrder = round2(Math.max(0, Number(form.orderAmountRupees || 0)));
   const totalAdvanceRupees = round2(Math.min(totalRupeesOrder, Math.max(0, advanceAmountRupees)));
   const balanceDueRupees = round2(Math.max(0, totalRupeesOrder - totalAdvanceRupees));
@@ -489,6 +569,22 @@ export default function PrintOrdersPage() {
       toast({ title: 'Please enter Customer Name (2+ letters).', tone: 'error' });
       return;
     }
+    const normalizedItems: PrintOrderItemEntry[] = jobItems.map((it) => {
+      const safeQty = Math.max(1, Number(it.qty || 1));
+      const clean: PrintOrderItemEntry = {
+        ...it,
+        serviceType: it.serviceType.trim() || 'Flex Banner Printing',
+        material: (it.material || '').trim() || it.serviceType.trim() || 'Frontlit Flex 240 GSM',
+        qty: safeQty,
+      };
+      return {
+        ...clean,
+        dimensions: formatPrintOrderItemDims(clean),
+        lineTotalRupees: computePrintOrderItemTotal(clean),
+      };
+    });
+    const orderSummary = summarizePrintOrderItems(normalizedItems);
+
     setSubmitting(true);
     try {
       const advancePayments: Array<{ method: string; amountRupees: number }> =
@@ -496,9 +592,14 @@ export default function PrintOrdersPage() {
 
       const primaryMethod = advanceMode;
       const chargeTags: string[] = [];
-      if (printQuality.trim()) chargeTags.push(`Quality: ${printQuality.trim()}`);
-      if (designChargeRupees > 0) chargeTags.push(`Design ₹${designChargeRupees}`);
-      if (extraChargeRupees > 0) chargeTags.push(`Extra ₹${extraChargeRupees}`);
+      const qualities = Array.from(
+        new Set(normalizedItems.map((it) => (it.printQuality || '').trim()).filter(Boolean))
+      );
+      if (qualities.length > 0) chargeTags.push(`Quality: ${qualities.join(', ')}`);
+      const totalDesign = round2(normalizedItems.reduce((s, it) => s + Number(it.designChargeRupees || 0), 0));
+      const totalExtra = round2(normalizedItems.reduce((s, it) => s + Number(it.extraChargeRupees || 0), 0));
+      if (totalDesign > 0) chargeTags.push(`Design ₹${totalDesign}`);
+      if (totalExtra > 0) chargeTags.push(`Extra ₹${totalExtra}`);
       if (totalAdvanceRupees > 0 && balanceDueRupees > 0) {
         chargeTags.push(`Adv ₹${totalAdvanceRupees} (${primaryMethod.toUpperCase()}) · Due ₹${balanceDueRupees}`);
       } else if (totalAdvanceRupees === 0 && totalRupeesOrder > 0) {
@@ -512,23 +613,24 @@ export default function PrintOrdersPage() {
         body: JSON.stringify({
           branchId: branches[0]?.id || '',
           customerId: linkedCustomer?.id || null,
-          serviceId: form.serviceId || null,
+          serviceId: normalizedItems[0]?.serviceId || null,
           customerName: form.customerName.trim(),
           customerMobile: form.customerMobile.trim(),
           customerAddress: form.customerAddress.trim(),
-          serviceType: form.serviceType.trim() || 'Flex Banner Printing',
-          material: form.material,
-          dimensions: form.dimensions || `${form.widthFt} × ${form.heightFt} ft`,
-          widthFt: Number(form.widthFt) || 0,
-          heightFt: Number(form.heightFt) || 0,
-          qty: Number(form.qty) || 1,
+          serviceType: orderSummary.primaryServiceType,
+          material: normalizedItems[0]?.material || '',
+          dimensions: orderSummary.summaryDimensions,
+          widthFt: normalizedItems.length === 1 ? Number(normalizedItems[0].widthFt || 0) : 0,
+          heightFt: normalizedItems.length === 1 ? Number(normalizedItems[0].heightFt || 0) : 0,
+          qty: orderSummary.totalQty,
           deliveryDate: form.deliveryDate,
           priority: form.priority,
-          orderAmountRupees: Number(form.orderAmountRupees) || 0,
+          orderAmountRupees: Number(form.orderAmountRupees) || orderSummary.totalAmountRupees,
           advanceRupees: totalAdvanceRupees,
           advanceMethod: primaryMethod,
           advancePayments: advancePayments.length > 0 ? advancePayments : undefined,
           instructions: finalInstructions,
+          items: normalizedItems,
         }),
       });
       const d = await res.json();
@@ -560,21 +662,17 @@ export default function PrintOrdersPage() {
       });
       setLinkedCustomer(null);
       setDesignFile(null);
-      setDesignChargeRupees(0);
-      setExtraChargeRupees(0);
       setAdvanceAmountRupees(0);
       setAdvanceMode('cash');
+      setJobItems([createBlankOrderItem()]);
       setForm((prev) => ({
         ...prev,
         customerName: '',
         customerMobile: '',
         customerAddress: '',
-        widthFt: 0,
-        heightFt: 0,
-        qty: 0,
-        dimensions: '',
         orderAmountRupees: 0,
         advanceRupees: 0,
+        instructions: '',
       }));
       loadOrders();
       loadCustomers();
@@ -894,56 +992,11 @@ export default function PrintOrdersPage() {
                   />
                 </div>
 
-                {/* Job Fields — Presets + All DB Services + Custom Option inside Service Type */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-                  <div className="space-y-2">
-                    <div>
-                      <Label htmlFor="order-service-select">Service Type (DB Rates + Custom)</Label>
-                      <Select
-                        id="order-service-select"
-                        value={isCustomService ? '__custom__' : matchedDbService?.id || ''}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (val === '__custom__') {
-                            setIsCustomService(true);
-                            setForm((prev) => ({ ...prev, serviceId: '', serviceType: '', material: '' }));
-                            return;
-                          }
-                          const picked = services.find((s) => s.id === val);
-                          if (picked) applyPreset(picked);
-                        }}
-                      >
-                        <optgroup label="Quick Counter Presets (Live DB Rates)">
-                          {presetServices.map((s) => (
-                            <option key={`preset-${s.id}`} value={s.id}>
-                              {s.name} — ₹{Number(s.selling_price_paise || 0) / 100}/{s.pricing_unit.replace('_', ' ')}
-                            </option>
-                          ))}
-                        </optgroup>
-                        {services.some((s) => !presetServices.some((p) => p.id === s.id)) && (
-                          <optgroup label="All Printing Services (DB)">
-                            {services
-                              .filter((s) => !presetServices.some((p) => p.id === s.id))
-                              .map((s) => (
-                                <option key={s.id} value={s.id}>
-                                  {s.name} — ₹{Number(s.selling_price_paise || 0) / 100}/{s.pricing_unit.replace('_', ' ')}
-                                </option>
-                              ))}
-                          </optgroup>
-                        )}
-                        <option value="__custom__">+ Custom Service (Apna naam likho...)</option>
-                      </Select>
-                    </div>
-                    {isCustomService && (
-                      <Input
-                        autoFocus
-                        required
-                        aria-label="Custom service name"
-                        placeholder="Custom service name likho (e.g. Flex Standee, Wall Poster...)"
-                        value={form.serviceType}
-                        onChange={(e) => setForm((prev) => ({ ...prev, serviceType: e.target.value }))}
-                      />
-                    )}
+                {/* Order Priority & Delivery Date */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <Label>Delivery Date</Label>
+                    <Input type="date" value={form.deliveryDate} onChange={(e) => setForm((prev) => ({ ...prev, deliveryDate: e.target.value }))} />
                   </div>
                   <div>
                     <Label>Priority</Label>
@@ -955,133 +1008,312 @@ export default function PrintOrdersPage() {
                   </div>
                 </div>
 
-                <div className="space-y-2.5">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {/* Unlimited Multi-Item Flex / Print Job List */}
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <Label>Width (ft)</Label>
-                      <NumericInput
-                        value={form.widthFt}
-                        min={0}
-                        placeholder="Width"
-                        onValueChange={(v) => applyDimensionsAndRate(v, form.heightFt, form.qty, ratePerSqFt, designChargeRupees, extraChargeRupees, v > 0 && form.heightFt > 0)}
-                      />
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-electric-blue">
+                        Flex / Print Items ({jobItems.length})
+                      </div>
+                      <div className="text-[11px] text-ink-subtle">
+                        Har ek flex/banner alag size &amp; qty (1, 2, 3... unlimited) me jodein — bill me sab alag line aayegi
+                      </div>
                     </div>
-                    <div>
-                      <Label>Height (ft)</Label>
-                      <NumericInput
-                        value={form.heightFt}
-                        min={0}
-                        placeholder="Height"
-                        onValueChange={(v) => applyDimensionsAndRate(form.widthFt, v, form.qty, ratePerSqFt, designChargeRupees, extraChargeRupees, form.widthFt > 0 && v > 0)}
-                      />
-                    </div>
-                    <div>
-                      <Label>Qty</Label>
-                      <NumericInput
-                        value={form.qty}
-                        min={0}
-                        allowDecimal={false}
-                        placeholder="Qty"
-                        onValueChange={(v) => applyDimensionsAndRate(form.widthFt, form.heightFt, v, ratePerSqFt, designChargeRupees, extraChargeRupees, isAreaMode)}
-                      />
-                    </div>
-                    <div>
-                      <Label>{isAreaMode ? 'Rate (₹/sq.ft)' : 'Rate (₹/unit)'}</Label>
-                      <NumericInput
-                        value={ratePerSqFt}
-                        min={0}
-                        onValueChange={(v) => applyDimensionsAndRate(form.widthFt, form.heightFt, form.qty, v, designChargeRupees, extraChargeRupees, isAreaMode)}
-                      />
-                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={addJobItem}
+                      className="bg-electric-blue hover:bg-blue-700 text-white border-0"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add Item #{jobItems.length + 1}
+                    </Button>
                   </div>
 
-                  {/* Design Charges & Extra Charges */}
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <Label>Design Charge (₹)</Label>
-                      <NumericInput
-                        value={designChargeRupees}
-                        min={0}
-                        placeholder="0"
-                        onValueChange={(v) => applyDimensionsAndRate(form.widthFt, form.heightFt, form.qty, ratePerSqFt, v, extraChargeRupees, isAreaMode)}
-                      />
-                    </div>
-                    <div>
-                      <Label>Extra Charges (₹)</Label>
-                      <NumericInput
-                        value={extraChargeRupees}
-                        min={0}
-                        placeholder="Eyelets / Frame / Delivery"
-                        onValueChange={(v) => applyDimensionsAndRate(form.widthFt, form.heightFt, form.qty, ratePerSqFt, designChargeRupees, v, isAreaMode)}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Compact Live Auto-Calculation Line */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-cyan-500/10 border border-cyan-500/20 px-3 py-2 text-[11.5px] font-mono">
-                    <span className="text-ink-muted">
-                      {isAreaMode && form.widthFt > 0 && form.heightFt > 0 ? (
-                        <>
-                          {form.widthFt} × {form.heightFt} ft × {form.qty > 0 ? form.qty : 1} ={' '}
-                          <strong className="text-ink">{Number((form.widthFt * form.heightFt * (form.qty > 0 ? form.qty : 1)).toFixed(2))} sq.ft</strong>{' '}
-                          × ₹{ratePerSqFt}
-                        </>
-                      ) : !isAreaMode && form.qty > 0 ? (
-                        <>
-                          {form.qty} × ₹{ratePerSqFt}
-                        </>
-                      ) : (
-                        <>Rate: ₹{ratePerSqFt}/{isAreaMode ? 'sq.ft' : 'unit'} — Enter size &amp; qty</>
-                      )}
-                      {designChargeRupees > 0 ? <> + Design ₹{designChargeRupees}</> : null}
-                      {extraChargeRupees > 0 ? <> + Extra ₹{extraChargeRupees}</> : null}
-                      {' = '}
-                      <strong className="text-electric-blue dark:text-cyan">
-                        ₹{(
-                          Math.round(
-                            ((isAreaMode && form.widthFt > 0 && form.heightFt > 0
-                              ? form.widthFt * form.heightFt * (form.qty > 0 ? form.qty : 1) * ratePerSqFt
-                              : !isAreaMode && form.qty > 0
-                              ? form.qty * ratePerSqFt
-                              : 0) +
-                              designChargeRupees +
-                              extraChargeRupees) *
-                              100
-                          ) / 100
-                        ).toFixed(2)}
-                      </strong>
-                    </span>
-                    {rateDiffersFromDb && (
-                      <button
-                        type="button"
-                        disabled={savingRate}
-                        onClick={saveOrderRateToDb}
-                        className="px-2 py-0.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white font-sans font-bold text-[10.5px] transition-colors disabled:opacity-60"
+                  {jobItems.map((item, idx) => {
+                    const matchedDb = getMatchedDbService(item);
+                    const dbRate = matchedDb ? Number(matchedDb.selling_price_paise || 0) / 100 : null;
+                    const rateDiffers = dbRate !== null && Math.abs(dbRate - item.ratePerUnit) > 0.001;
+                    const itemArea = computePrintOrderItemArea(item);
+                    const itemTotal = computePrintOrderItemTotal(item);
+                    return (
+                      <div
+                        key={idx}
+                        className="rounded-2xl bg-surface-low border border-surface-border p-3.5 space-y-3"
                       >
-                        {savingRate ? 'Saving...' : `Save ₹${ratePerSqFt} to DB`}
-                      </button>
-                    )}
-                  </div>
-                </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-surface-border">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="h-6 min-w-6 px-2 rounded-full bg-electric-blue text-white text-xs font-mono font-bold inline-flex items-center justify-center">
+                              #{idx + 1}
+                            </span>
+                            <span className="font-semibold text-xs sm:text-sm text-ink truncate">
+                              {item.serviceType || `Flex / Print Item ${idx + 1}`}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono font-bold text-xs text-electric-blue dark:text-cyan mr-1">
+                              ₹{itemTotal.toFixed(2)}
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => duplicateJobItem(idx)}
+                              className="h-7 px-2 text-[11px]"
+                              title="Duplicate this flex item"
+                            >
+                              <Copy className="h-3 w-3" /> Copy
+                            </Button>
+                            {jobItems.length > 1 && (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="outline"
+                                onClick={() => removeJobItem(idx)}
+                                className="h-7 w-7 text-danger"
+                                title="Remove this item"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <Label>Delivery Date</Label>
-                    <Input type="date" value={form.deliveryDate} onChange={(e) => setForm((prev) => ({ ...prev, deliveryDate: e.target.value }))} />
-                  </div>
-                  <div>
-                    <Label>Material</Label>
-                    <Input value={form.material} onChange={(e) => setForm((prev) => ({ ...prev, material: e.target.value }))} />
-                  </div>
-                </div>
+                        {/* Service Type + Material */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-start">
+                          <div className="space-y-2">
+                            <Label htmlFor={`order-service-select-${idx}`}>Service Type (DB Rates + Custom)</Label>
+                            <Select
+                              id={`order-service-select-${idx}`}
+                              value={item.isCustomService ? '__custom__' : matchedDb?.id || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                if (val === '__custom__') {
+                                  updateJobItem(idx, {
+                                    isCustomService: true,
+                                    serviceId: null,
+                                    serviceType: '',
+                                    material: '',
+                                  });
+                                  return;
+                                }
+                                const picked = services.find((s) => s.id === val);
+                                if (picked) applyPresetToItem(idx, picked);
+                              }}
+                            >
+                              <optgroup label="Quick Counter Presets (Live DB Rates)">
+                                {presetServices.map((s) => (
+                                  <option key={`preset-${idx}-${s.id}`} value={s.id}>
+                                    {s.name} — ₹{Number(s.selling_price_paise || 0) / 100}/{s.pricing_unit.replace('_', ' ')}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {services.some((s) => !presetServices.some((p) => p.id === s.id)) && (
+                                <optgroup label="All Printing Services (DB)">
+                                  {services
+                                    .filter((s) => !presetServices.some((p) => p.id === s.id))
+                                    .map((s) => (
+                                      <option key={`${idx}-${s.id}`} value={s.id}>
+                                        {s.name} — ₹{Number(s.selling_price_paise || 0) / 100}/{s.pricing_unit.replace('_', ' ')}
+                                      </option>
+                                    ))}
+                                </optgroup>
+                              )}
+                              <option value="__custom__">+ Custom Service (Apna naam likho...)</option>
+                            </Select>
+                            {item.isCustomService && (
+                              <Input
+                                required
+                                aria-label={`Custom service name item ${idx + 1}`}
+                                placeholder="Custom service name likho (e.g. Flex Standee, Wall Poster...)"
+                                value={item.serviceType}
+                                onChange={(e) => updateJobItem(idx, { serviceType: e.target.value })}
+                              />
+                            )}
+                          </div>
+                          <div>
+                            <Label>Material</Label>
+                            <Input
+                              value={item.material || ''}
+                              onChange={(e) => updateJobItem(idx, { material: e.target.value })}
+                            />
+                          </div>
+                        </div>
 
-                {/* Editable Print Quality Section (Star / Semi / Medium / Low / Customize) */}
-                <div className="rounded-2xl bg-surface-low border border-surface-border p-3.5">
-                  <PrintQualityPicker
-                    value={printQuality}
-                    onChange={setPrintQuality}
-                    label="Print Quality (Star / Semi / Medium / Low / Customize)"
-                  />
+                        {/* Size, Unlimited Qty Stepper, Rate */}
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                          <div>
+                            <Label>Width (ft)</Label>
+                            <NumericInput
+                              value={item.widthFt}
+                              min={0}
+                              placeholder="Width"
+                              onValueChange={(v) =>
+                                updateJobItem(idx, {
+                                  widthFt: v,
+                                  isAreaMode: v > 0 && item.heightFt > 0 ? true : item.isAreaMode,
+                                })
+                              }
+                            />
+                          </div>
+                          <div>
+                            <Label>Height (ft)</Label>
+                            <NumericInput
+                              value={item.heightFt}
+                              min={0}
+                              placeholder="Height"
+                              onValueChange={(v) =>
+                                updateJobItem(idx, {
+                                  heightFt: v,
+                                  isAreaMode: item.widthFt > 0 && v > 0 ? true : item.isAreaMode,
+                                })
+                              }
+                            />
+                          </div>
+                          <div>
+                            <Label>Qty (1..Unlimited)</Label>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => updateJobItem(idx, { qty: Math.max(1, (item.qty || 1) - 1) })}
+                                className="h-9 w-8 shrink-0 rounded-lg border border-surface-border bg-surface-card text-ink hover:bg-surface-high flex items-center justify-center"
+                                title="Decrease Qty"
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <NumericInput
+                                value={item.qty}
+                                min={1}
+                                allowDecimal={false}
+                                placeholder="Qty"
+                                className="text-center font-mono font-bold px-1.5"
+                                onValueChange={(v) => updateJobItem(idx, { qty: Math.max(1, Math.round(v || 1)) })}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => updateJobItem(idx, { qty: Math.max(1, (item.qty || 0) + 1) })}
+                                className="h-9 w-8 shrink-0 rounded-lg border border-surface-border bg-surface-card text-ink hover:bg-surface-high flex items-center justify-center"
+                                title="Increase Qty (+1)"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                          <div>
+                            <Label>{item.isAreaMode ? 'Rate (₹/sq.ft)' : 'Rate (₹/unit)'}</Label>
+                            <NumericInput
+                              value={item.ratePerUnit}
+                              min={0}
+                              onValueChange={(v) => updateJobItem(idx, { ratePerUnit: v })}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Design Charges & Extra Charges */}
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <Label>Design Charge (₹)</Label>
+                            <NumericInput
+                              value={item.designChargeRupees}
+                              min={0}
+                              placeholder="0"
+                              onValueChange={(v) => updateJobItem(idx, { designChargeRupees: v })}
+                            />
+                          </div>
+                          <div>
+                            <Label>Extra Charges (₹)</Label>
+                            <NumericInput
+                              value={item.extraChargeRupees}
+                              min={0}
+                              placeholder="Eyelets / Frame / Delivery"
+                              onValueChange={(v) => updateJobItem(idx, { extraChargeRupees: v })}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Print Quality per Item */}
+                        <div className="rounded-xl bg-surface-card/70 border border-surface-border p-2.5">
+                          <PrintQualityPicker
+                            value={item.printQuality || 'Star'}
+                            onChange={(q) => updateJobItem(idx, { printQuality: q })}
+                            label="Print Quality (Star / Semi / Medium / Low / Customize)"
+                          />
+                        </div>
+
+                        {/* Compact Live Auto-Calculation Line */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-cyan-500/10 border border-cyan-500/20 px-3 py-2 text-[11.5px] font-mono">
+                          <span className="text-ink-muted">
+                            {item.isAreaMode && item.widthFt > 0 && item.heightFt > 0 ? (
+                              <>
+                                {item.widthFt} × {item.heightFt} ft × {item.qty} ={' '}
+                                <strong className="text-ink">{itemArea} sq.ft</strong> × ₹{item.ratePerUnit}
+                              </>
+                            ) : !item.isAreaMode && item.qty > 0 ? (
+                              <>
+                                {item.qty} × ₹{item.ratePerUnit}
+                              </>
+                            ) : (
+                              <>Rate: ₹{item.ratePerUnit}/{item.isAreaMode ? 'sq.ft' : 'unit'} — Enter size &amp; qty</>
+                            )}
+                            {item.designChargeRupees > 0 ? <> + Design ₹{item.designChargeRupees}</> : null}
+                            {item.extraChargeRupees > 0 ? <> + Extra ₹{item.extraChargeRupees}</> : null}
+                            {' = '}
+                            <strong className="text-electric-blue dark:text-cyan">
+                              ₹{itemTotal.toFixed(2)}
+                            </strong>
+                          </span>
+                          {rateDiffers && (
+                            <button
+                              type="button"
+                              disabled={savingRateIdx === idx}
+                              onClick={() => saveOrderRateToDb(idx)}
+                              className="px-2 py-0.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white font-sans font-bold text-[10.5px] transition-colors disabled:opacity-60"
+                            >
+                              {savingRateIdx === idx ? 'Saving...' : `Save ₹${item.ratePerUnit} to DB`}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={addJobItem}
+                    className="w-full py-2.5 px-4 rounded-2xl border-2 border-dashed border-electric-blue/50 hover:border-electric-blue bg-electric-blue/5 hover:bg-electric-blue/10 text-electric-blue dark:text-cyan font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add Another Flex / Print Item (Item #{jobItems.length + 1} · Unlimited)
+                  </button>
+
+                  {jobItems.length > 1 && (
+                    <div className="rounded-2xl bg-surface-card border border-surface-border p-3 space-y-2 text-xs">
+                      <div className="flex items-center justify-between font-bold text-ink">
+                        <span>All Added Items Summary ({jobItems.length} items)</span>
+                        <span className="font-mono text-electric-blue dark:text-cyan">
+                          Subtotal: ₹{itemsSummary.totalAmountRupees.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="divide-y divide-surface-border">
+                        {jobItems.map((it, idx) => (
+                          <div key={idx} className="py-1.5 flex items-center justify-between gap-2">
+                            <span className="truncate text-ink-muted">
+                              <strong className="text-ink font-mono">#{idx + 1}</strong> {it.serviceType}{' '}
+                              <span className="font-mono text-[11px]">
+                                ({formatPrintOrderItemDims(it) || 'Standard'} · Qty {it.qty})
+                              </span>
+                            </span>
+                            <span className="font-mono font-semibold text-ink shrink-0">
+                              ₹{computePrintOrderItemTotal(it).toFixed(2)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-border text-[11px] text-ink-subtle font-mono">
+                        <span>Total Pieces/Qty: {itemsSummary.totalQty}</span>
+                        {itemsSummary.totalAreaSqFt > 0 && <span>Total Area: {itemsSummary.totalAreaSqFt} sq.ft</span>}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* #2 — Design File Attachment straight inside Print Order */}
@@ -1353,10 +1585,26 @@ export default function PrintOrdersPage() {
                               )}
                             </td>
                             <td className="py-2.5 px-2.5 max-w-[190px]">
-                              <div className="text-xs font-semibold text-ink truncate" title={String(o.service_type)}>{String(o.service_type)}</div>
-                              <div className="text-[11px] text-ink-subtle truncate">
-                                {o.dimensions ? `${String(o.dimensions)} · ` : ''}Qty {String(o.qty)}
-                              </div>
+                              {(() => {
+                                const parsedItems = parseOrderItemsFromRecord(o);
+                                return (
+                                  <>
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-xs font-semibold text-ink truncate" title={String(o.service_type)}>
+                                        {String(o.service_type)}
+                                      </span>
+                                      {parsedItems.length > 1 && (
+                                        <Badge tone="cyan" className="shrink-0 text-[10px] px-1.5 py-0">
+                                          {parsedItems.length} Items
+                                        </Badge>
+                                      )}
+                                    </div>
+                                    <div className="text-[11px] text-ink-subtle truncate">
+                                      {o.dimensions ? `${String(o.dimensions)} · ` : ''}Qty {String(o.qty)}
+                                    </div>
+                                  </>
+                                );
+                              })()}
                             </td>
                             <td className="py-2.5 px-2.5 text-xs whitespace-nowrap">
                               <div>{o.delivery_date ? formatDateIST(String(o.delivery_date)) : '—'}</div>
