@@ -18,6 +18,7 @@ const { deleteCustomerSafe } = await import('../src/lib/db/customer-delete.ts');
 const { resetErpDatabase } = await import('../src/lib/db/full-reset.ts');
 const { getBalanceSheet, getTrialBalance, getProfitAndLoss } = await import('../src/lib/db/accounting.ts');
 const { answerBusinessQuery } = await import('../src/lib/ai-engine.ts');
+const { analyzeShopAutopilot } = await import('../src/lib/autopilot.ts');
 const {
   computePrintOrderItemArea,
   computePrintOrderItemTotal,
@@ -742,4 +743,45 @@ test('updateSaleAtomic edits invoice items, restores/re-deducts stock, syncs kha
   assert.equal(norm.amtPaise, 68000);
   assert.equal(norm.finalQty, 3);
   assert.match(norm.itemsJson || '', /"printQuality":"Semi"/);
+});
+
+test('analyzeShopAutopilot detects unbilled ready orders, overdue orders, udhaar dues, low margin, and low stock', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+  const walkin = rawDb.prepare("SELECT id FROM customers WHERE business_id = 'demo-biz-0001' AND is_walkin = 1 LIMIT 1").get();
+
+  // Seed a DB service with ₹15/sq.ft selling rate and ₹10/sq.ft cost price
+  const svcId = 'test-svc-auto-01';
+  rawDb.prepare(
+    "INSERT INTO services (id, business_id, code, name, category, pricing_unit, cost_price_paise, selling_price_paise, is_area_based) VALUES (?, 'demo-biz-0001', 'SRV-AUTO-1', 'Flex Auto Test', 'Large Format', 'sq_ft', 1000, 1500, 1)"
+  ).run(svcId);
+
+  // Seed an unbilled ready & overdue print order priced below cost (₹8/sq.ft < ₹10/sq.ft)
+  rawDb.prepare(
+    `INSERT INTO print_orders (
+      id, business_id, branch_id, customer_id, service_id, order_number,
+      service_type, dimensions, qty, delivery_date, status,
+      order_amount_paise, advance_paise, remaining_paise, items_json
+    ) VALUES (?, 'demo-biz-0001', 'demo-br-barhi', ?, ?, 'PO-AUTO-1',
+      'Flex Auto Test', '10 × 4 ft (40 sq.ft)', 1, '2020-01-01', 'ready',
+      32000, 0, 32000, ?)`
+  ).run(
+    'test-po-auto-01',
+    walkin.id,
+    svcId,
+    JSON.stringify([{ serviceId: svcId, serviceType: 'Flex Auto Test', widthFt: 10, heightFt: 4, qty: 1, ratePerUnit: 8, isAreaMode: true, designChargeRupees: 0, extraChargeRupees: 0, lineTotalRupees: 320 }])
+  );
+
+  // Seed a low-stock product ('test-prod-edit-inv-01' already has 3 units vs min_stock 5!)
+  const report = await analyzeShopAutopilot(db, 'demo-biz-0001', 'PRINT HUB');
+  const cats = report.decisions.map((d) => d.category);
+  assert.ok(cats.includes('unbilled_ready'), 'Must detect unbilled ready order');
+  assert.ok(cats.includes('overdue_order'), 'Must detect overdue delivery order');
+  assert.ok(cats.includes('udhaar_collection'), 'Must detect customer udhaar collection');
+  assert.ok(cats.includes('margin_guard'), 'Must detect below-cost margin rate');
+  assert.ok(cats.includes('low_stock'), 'Must detect low stock product');
+  assert.ok(report.score < 100, 'Health score must drop below 100 when decisions exist');
+
+  const overdueDec = report.decisions.find((d) => d.category === 'overdue_order');
+  assert.equal(overdueDec.items[0].actionType, 'convert_to_bill', 'Ready unbilled overdue order recommends Convert -> Bill');
 });

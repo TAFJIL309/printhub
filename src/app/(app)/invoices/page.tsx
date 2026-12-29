@@ -154,37 +154,37 @@ export default function InvoicesPage() {
       </Card>
 
       <Card className="overflow-hidden">
-        <div className="hidden md:block overflow-x-auto">
+        <div className="hidden lg:block overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-surface-low border-b border-surface-border text-[11px] uppercase tracking-wider text-ink-subtle">
               <tr>
-                <th className="py-3 px-4 text-left whitespace-nowrap">Invoice</th>
-                <th className="py-3 px-4 text-left whitespace-nowrap">Customer</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap">Total</th>
-                <th className="py-3 px-4 text-right">Due</th>
-                <th className="py-3 px-4 text-center">Status</th>
-                <th className="py-3 px-4 text-right">Actions</th>
+                <th className="py-3 px-3 text-left whitespace-nowrap">Invoice</th>
+                <th className="py-3 px-3 text-left whitespace-nowrap">Customer</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Total</th>
+                <th className="py-3 px-3 text-right">Due</th>
+                <th className="py-3 px-3 text-center">Status</th>
+                <th className="py-3 px-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-border">
               {invoices.map((inv) => (
                 <tr key={String(inv.id)} className="hover:bg-surface-low/60">
-                  <td className="py-3 px-4">
+                  <td className="py-3 px-3 whitespace-nowrap">
                     <div className="font-mono font-bold text-electric-blue">{String(inv.invoice_number)}</div>
                     <div className="text-[11px] text-ink-subtle">{formatDateTimeIST(String(inv.sale_date))}</div>
                   </td>
-                  <td className="py-3 px-4">
-                    <div className="font-semibold text-ink">{String(inv.customer_name)}</div>
+                  <td className="py-3 px-3 max-w-[180px]">
+                    <div className="font-semibold text-ink truncate">{String(inv.customer_name)}</div>
                     <div className="text-[11px] text-ink-subtle">{String(inv.customer_mobile || '')}</div>
                   </td>
-                  <td className="py-3 px-4 text-right font-mono font-bold text-ink whitespace-nowrap">{formatINR(Number(inv.grand_total_paise))}</td>
-                  <td className="py-3 px-4 text-right font-mono font-semibold text-danger whitespace-nowrap">{Number(inv.due_paise) > 0 ? formatINR(Number(inv.due_paise)) : '—'}</td>
-                  <td className="py-3 px-4 text-center">
+                  <td className="py-3 px-3 text-right font-mono font-bold text-ink whitespace-nowrap">{formatINR(Number(inv.grand_total_paise))}</td>
+                  <td className="py-3 px-3 text-right font-mono font-semibold text-danger whitespace-nowrap">{Number(inv.due_paise) > 0 ? formatINR(Number(inv.due_paise)) : '—'}</td>
+                  <td className="py-3 px-3 text-center whitespace-nowrap">
                     <Badge tone={inv.status === 'cancelled' ? 'slate' : inv.payment_status === 'paid' ? 'green' : inv.payment_status === 'partial' ? 'yellow' : 'red'}>
                       {inv.status === 'cancelled' ? 'Cancelled' : String(inv.payment_status)}
                     </Badge>
                   </td>
-                  <td className="py-3 px-4 text-right">
+                  <td className="py-3 px-3 text-right whitespace-nowrap">
                     <div className="inline-flex gap-1.5">
                       <Button
                         size="icon"
@@ -217,7 +217,7 @@ export default function InvoicesPage() {
             </tbody>
           </table>
         </div>
-        <div className="md:hidden divide-y divide-surface-border">
+        <div className="lg:hidden divide-y divide-surface-border">
           {invoices.map((inv) => (
             <div key={String(inv.id)} className="p-3.5 space-y-2">
               <div className="flex items-start justify-between gap-2">

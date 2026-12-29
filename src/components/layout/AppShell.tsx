@@ -465,7 +465,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       {/* Main Content Column */}
-      <div className="flex-1 flex flex-col min-w-0 print:bg-white print:block">
+      <div className="flex-1 flex flex-col min-w-0 overflow-x-clip print:bg-white print:block">
         {/* Top Sticky Header */}
         <header className="sticky top-0 z-20 h-[56px] bg-surface-card border-b border-surface-border px-3 sm:px-5 flex items-center gap-2 sm:gap-2.5 no-print">
           <button
@@ -620,7 +620,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
 
         {/* Workspace Content */}
-        <main className="erp-main flex-1 p-3.5 sm:p-6 pb-24 lg:pb-8 max-w-[1480px] w-full mx-auto print:p-0 print:max-w-none print:m-0">
+        <main className="erp-main flex-1 p-3 sm:p-5 lg:p-6 pb-24 lg:pb-8 max-w-[1480px] w-full mx-auto min-w-0 print:p-0 print:max-w-none print:m-0">
           {children}
         </main>
       </div>

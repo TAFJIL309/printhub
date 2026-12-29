@@ -11,6 +11,7 @@ import {
   Eye,
   MessageCircle,
   Minus,
+  MoreVertical,
   Paperclip,
   Pencil,
   Phone,
@@ -18,6 +19,7 @@ import {
   QrCode,
   ReceiptIndianRupee,
   Search,
+  Sparkles,
   Split,
   Trash2,
   Upload,
@@ -40,6 +42,7 @@ import { buildOrderPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
 import { QrCodeImage } from '@/components/common/QrCodeCanvas';
 import { PrintQualityPicker } from '@/components/common/PrintQualityPicker';
+import { SmartAutopilotPanel } from '@/components/common/SmartAutopilotPanel';
 import { Badge, Button, Card, Input, Label, Modal, NumericInput, PageHeader, Select, Textarea } from '@/components/ui/primitives';
 
 interface CustomerRow {
@@ -57,6 +60,7 @@ interface ServiceRow {
   material_type: string | null;
   pricing_unit: string;
   selling_price_paise: number;
+  cost_price_paise?: number;
   is_area_based: boolean | number;
 }
 
@@ -177,9 +181,12 @@ export default function PrintOrdersPage() {
   const [convDelivered, setConvDelivered] = useState(true);
   const [converting, setConverting] = useState(false);
 
-  // Quick QR modal for existing order balance
+  // Quick QR & More menu state
   const [qrOrder, setQrOrder] = useState<Record<string, unknown> | null>(null);
   const [deleteOrderTarget, setDeleteOrderTarget] = useState<Record<string, unknown> | null>(null);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const [pendingConvertId, setPendingConvertId] = useState<string | null>(null);
+  const [autopilotTick, setAutopilotTick] = useState(0);
 
   const handleDeleteOrder = async () => {
     if (!deleteOrderTarget) return;
@@ -189,6 +196,7 @@ export default function PrintOrdersPage() {
     toast({ title: `Order ${String(deleteOrderTarget.order_number || '')} deleted!`, tone: 'success' });
     setDeleteOrderTarget(null);
     loadOrders();
+    setAutopilotTick((t) => t + 1);
   };
 
   const loadOrders = useCallback(() => {
@@ -224,6 +232,8 @@ export default function PrintOrdersPage() {
     if (typeof window !== 'undefined') {
       const qs = new URLSearchParams(window.location.search);
       if (qs.get('tab') === 'studio' || qs.get('new') === '1') setActiveTab('studio');
+      const convId = qs.get('convert');
+      if (convId) setPendingConvertId(convId);
       const flt = qs.get('filter');
       if (flt === 'today' || flt === 'overdue' || flt === 'active' || flt === 'balance') {
         setQuickStrip(flt);
@@ -762,6 +772,7 @@ export default function PrintOrdersPage() {
       resetStudioForm();
       loadOrders();
       loadCustomers();
+      setAutopilotTick((t) => t + 1);
       setActiveTab('orders');
     } catch {
       toast({ title: 'Network error while saving order.', tone: 'error' });
@@ -777,10 +788,13 @@ export default function PrintOrdersPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: newStatus }),
     });
-    if (res.ok) toast({ title: `Status updated to ${newStatus.replace(/_/g, ' ')}`, tone: 'info' });
+    if (res.ok) {
+      toast({ title: `Status updated to ${newStatus.replace(/_/g, ' ')}`, tone: 'info' });
+      setAutopilotTick((t) => t + 1);
+    }
   };
 
-  const openConvertModal = (o: Record<string, unknown>) => {
+  const openConvertModal = useCallback((o: Record<string, unknown>) => {
     const rem = Math.max(0, Number(o.remaining_paise || 0)) / 100;
     setConvertTarget(o);
     setConvPayMode('credit');
@@ -790,7 +804,16 @@ export default function PrintOrdersPage() {
     setConvPay2Amt(0);
     setConvGst(false);
     setConvDelivered(true);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!pendingConvertId || orders.length === 0) return;
+    const target = orders.find((x) => String(x.id) === pendingConvertId);
+    if (target && !target.invoice_id) {
+      openConvertModal(target);
+    }
+    setPendingConvertId(null);
+  }, [pendingConvertId, orders, openConvertModal]);
 
   const handleConvertToBill = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -825,6 +848,7 @@ export default function PrintOrdersPage() {
       });
       setConvertTarget(null);
       loadOrders();
+      setAutopilotTick((t) => t + 1);
       const targetInvoiceRef = d.saleId || d.invoiceId;
       if (targetInvoiceRef) router.push(`/invoices/${targetInvoiceRef}`);
     } finally {
@@ -1158,7 +1182,10 @@ export default function PrintOrdersPage() {
                   {jobItems.map((item, idx) => {
                     const matchedDb = getMatchedDbService(item);
                     const dbRate = matchedDb ? Number(matchedDb.selling_price_paise || 0) / 100 : null;
+                    const dbCost = matchedDb ? Number(matchedDb.cost_price_paise || 0) / 100 : 0;
                     const rateDiffers = dbRate !== null && Math.abs(dbRate - item.ratePerUnit) > 0.001;
+                    const belowCost = dbCost > 0 && item.ratePerUnit > 0 && item.ratePerUnit < dbCost;
+                    const lowMargin = !belowCost && dbRate !== null && dbRate > 0 && item.ratePerUnit > 0 && item.ratePerUnit < dbRate * 0.8;
                     const itemArea = computePrintOrderItemArea(item);
                     const itemTotal = computePrintOrderItemTotal(item);
                     return (
@@ -1394,6 +1421,30 @@ export default function PrintOrdersPage() {
                             </button>
                           )}
                         </div>
+
+                        {(belowCost || lowMargin) && dbRate !== null && (
+                          <div
+                            className={`rounded-xl px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 border ${
+                              belowCost
+                                ? 'bg-red-500/10 border-red-500/30 text-danger'
+                                : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300'
+                            }`}
+                          >
+                            <span className="font-semibold flex items-center gap-1.5">
+                              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                              {belowCost
+                                ? `Margin Guard: ₹${item.ratePerUnit} cost price (₹${dbCost}) se kam hai!`
+                                : `Margin Guard: ₹${item.ratePerUnit} standard rate (₹${dbRate}) se >20% kam hai`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => updateJobItem(idx, { ratePerUnit: dbRate })}
+                              className="px-2.5 py-0.5 rounded-full bg-surface-card border border-surface-border text-ink font-bold text-[10.5px] hover:border-electric-blue"
+                            >
+                              Reset ₹{dbRate}
+                            </button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1499,6 +1550,25 @@ export default function PrintOrdersPage() {
                   </div>
 
                   {/* Row 1: Total */}
+                  {linkedCustomer &&
+                    Number(linkedCustomer.outstanding_paise || 0) > 0 &&
+                    totalRupeesOrder > 0 &&
+                    totalAdvanceRupees < round2(totalRupeesOrder * 0.5) && (
+                      <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] flex flex-wrap items-center justify-between gap-2 text-amber-800 dark:text-amber-200">
+                        <span className="font-semibold flex items-center gap-1.5">
+                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                          Smart Advice: Purana Udhaar {formatINR(Number(linkedCustomer.outstanding_paise))} baki hai — 50% Advance (₹{round2(totalRupeesOrder * 0.5).toFixed(0)}) lena safe hai
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setAdvanceAmountRupees(round2(totalRupeesOrder * 0.5))}
+                          className="px-2.5 py-0.5 rounded-full bg-amber-600 hover:bg-amber-700 text-white font-bold text-[10.5px] transition-colors shrink-0"
+                        >
+                          Apply 50%
+                        </button>
+                      </div>
+                    )}
+
                   <div>
                     <Label>Total (₹)</Label>
                     <NumericInput
@@ -1631,6 +1701,19 @@ export default function PrintOrdersPage() {
         </div>
       ) : (
         <>
+          <SmartAutopilotPanel
+            compact
+            refreshTrigger={autopilotTick}
+            onConvertOrderId={(oid) => {
+              const found = orders.find((x) => String(x.id) === oid);
+              if (found) openConvertModal(found);
+            }}
+            onOrderUpdated={() => {
+              loadOrders();
+              setAutopilotTick((t) => t + 1);
+            }}
+          />
+
           <Card className="p-3.5 flex flex-col sm:flex-row gap-2.5">
             <div className="relative flex-1">
               <Search className="h-4 w-4 text-ink-subtle absolute left-3 top-2.5" />
@@ -1668,30 +1751,32 @@ export default function PrintOrdersPage() {
             </Card>
           ) : (
             <>
-              {/* Desktop Table */}
-              <Card className="hidden xl:block overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-[13px]">
+              {/* Desktop Table — Fitted cleanly so left/right sides NEVER clip */}
+              <Card className="hidden xl:block overflow-visible">
+                <div className="w-full">
+                  <table className="w-full text-[12.5px] table-auto">
                     <thead className="bg-surface-low border-b border-surface-border text-[10.5px] uppercase tracking-wider text-ink-subtle">
                       <tr>
-                        <th className="py-2.5 px-3 text-left whitespace-nowrap">Order #</th>
-                        <th className="py-2.5 px-2.5 text-left">Customer</th>
-                        <th className="py-2.5 px-2.5 text-left">Job Details</th>
-                        <th className="py-2.5 px-2.5 text-left whitespace-nowrap">Delivery</th>
-                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Amount</th>
-                        <th className="py-2.5 px-2.5 text-center whitespace-nowrap">Status</th>
-                        <th className="py-2.5 px-3 text-right whitespace-nowrap">Actions</th>
+                        <th className="py-2.5 px-2.5 text-left whitespace-nowrap">Order #</th>
+                        <th className="py-2.5 px-2 text-left">Customer</th>
+                        <th className="py-2.5 px-2 text-left">Job Details</th>
+                        <th className="py-2.5 px-2 text-left whitespace-nowrap">Delivery</th>
+                        <th className="py-2.5 px-2 text-right whitespace-nowrap">Amount</th>
+                        <th className="py-2.5 px-2 text-center whitespace-nowrap">Status</th>
+                        <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Actions</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-surface-border">
                       {filtered.map((o) => {
+                        const oid = String(o.id);
                         const st = PRINT_ORDER_STATUSES.find((s) => s.key === o.status);
                         const mobile = String(o.customer_mobile || '');
                         const waDigits = mobile.replace(/\D/g, '').slice(-10);
                         const remPaise = Number(o.remaining_paise || 0);
+                        const menuOpen = openMenuId === oid;
                         return (
-                          <tr key={String(o.id)} className="hover:bg-surface-low/60">
-                            <td className="py-2.5 px-3 whitespace-nowrap">
+                          <tr key={oid} className="hover:bg-surface-low/60">
+                            <td className="py-2.5 px-2.5 whitespace-nowrap">
                               <div className="font-mono font-bold text-xs text-electric-blue">{String(o.order_number)}</div>
                               <div className="text-[10px] font-mono text-ink-subtle flex items-center gap-1">
                                 {String(o.job_card_number || '')}
@@ -1702,81 +1787,73 @@ export default function PrintOrdersPage() {
                                 )}
                               </div>
                             </td>
-                            <td className="py-2.5 px-2.5 max-w-[165px]">
+                            <td className="py-2.5 px-2 max-w-[145px]">
                               <div className="font-semibold text-ink truncate" title={String(o.customer_name)}>{String(o.customer_name)}</div>
                               {mobile ? (
-                                <a href={`tel:${mobile}`} className="text-[11px] font-mono text-ink-subtle hover:text-electric-blue inline-flex items-center gap-1 mt-0.5 whitespace-nowrap">
-                                  <Phone className="h-3 w-3 shrink-0" /> {mobile}
+                                <a href={`tel:${mobile}`} className="text-[10.5px] font-mono text-ink-subtle hover:text-electric-blue inline-flex items-center gap-1 mt-0.5 truncate">
+                                  <Phone className="h-2.5 w-2.5 shrink-0" /> {mobile}
                                 </a>
                               ) : (
-                                <span className="text-[11px] text-ink-subtle">No mobile</span>
+                                <span className="text-[10.5px] text-ink-subtle">No mobile</span>
                               )}
                             </td>
-                            <td className="py-2.5 px-2.5 max-w-[190px]">
+                            <td className="py-2.5 px-2 max-w-[175px]">
                               {(() => {
                                 const parsedItems = parseOrderItemsFromRecord(o);
                                 return (
                                   <>
-                                    <div className="flex items-center gap-1.5">
+                                    <div className="flex items-center gap-1">
                                       <span className="text-xs font-semibold text-ink truncate" title={String(o.service_type)}>
                                         {String(o.service_type)}
                                       </span>
                                       {parsedItems.length > 1 && (
-                                        <Badge tone="cyan" className="shrink-0 text-[10px] px-1.5 py-0">
-                                          {parsedItems.length} Items
+                                        <Badge tone="cyan" className="shrink-0 text-[9.5px] px-1.5 py-0">
+                                          {parsedItems.length}
                                         </Badge>
                                       )}
                                     </div>
-                                    <div className="text-[11px] text-ink-subtle truncate">
+                                    <div className="text-[10.5px] text-ink-subtle truncate">
                                       {o.dimensions ? `${String(o.dimensions)} · ` : ''}Qty {String(o.qty)}
                                     </div>
                                   </>
                                 );
                               })()}
                             </td>
-                            <td className="py-2.5 px-2.5 text-xs whitespace-nowrap">
-                              <div>{o.delivery_date ? formatDateIST(String(o.delivery_date)) : '—'}</div>
+                            <td className="py-2.5 px-2 text-[11.5px] whitespace-nowrap">
+                              {o.delivery_date ? formatDateIST(String(o.delivery_date)) : '—'}
                             </td>
-                            <td className="py-2.5 px-2.5 text-right font-mono text-xs whitespace-nowrap">
+                            <td className="py-2.5 px-2 text-right font-mono text-xs whitespace-nowrap">
                               <div className="font-bold text-ink">{formatINR(Number(o.order_amount_paise))}</div>
-                              <div className={remPaise > 0 ? 'text-danger font-semibold' : 'text-emerald-green'}>
+                              <div className={remPaise > 0 ? 'text-danger font-semibold text-[11px]' : 'text-emerald-green text-[11px]'}>
                                 {remPaise > 0 ? `Bal: ${formatINR(remPaise)}` : 'Paid'}
                               </div>
                             </td>
-                            <td className="py-2.5 px-2 text-center whitespace-nowrap">
+                            <td className="py-2.5 px-1.5 text-center whitespace-nowrap">
                               <select
                                 value={String(o.status)}
-                                onChange={(e) => handleStatusChange(String(o.id), e.target.value)}
-                                className={`px-2 py-1 rounded-full text-[11px] font-semibold border border-surface-border focus:outline-none cursor-pointer max-w-[126px] ${st?.bg || 'bg-surface-high text-ink'}`}
+                                onChange={(e) => handleStatusChange(oid, e.target.value)}
+                                className={`px-2 py-1 rounded-full text-[11px] font-semibold border border-surface-border focus:outline-none cursor-pointer max-w-[116px] ${st?.bg || 'bg-surface-high text-ink'}`}
                               >
                                 {PRINT_ORDER_STATUSES.map((s) => (
                                   <option key={s.key} value={s.key} className="bg-surface-card text-ink">{s.label}</option>
                                 ))}
                               </select>
                             </td>
-                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                            <td className="py-2.5 px-2.5 text-right whitespace-nowrap relative">
                               <div className="inline-flex items-center gap-1">
                                 {o.invoice_id ? (
                                   <Link href={`/invoices/${String(o.sale_id || o.invoice_id)}`}>
-                                    <Button size="sm" variant="outline" className="h-7 px-2 text-xs text-electric-blue" title="View Converted Invoice">
-                                      <ReceiptIndianRupee className="h-3.5 w-3.5" /> {String(o.invoice_number || 'Bill')}
+                                    <Button size="sm" variant="outline" className="h-7 px-2 text-[11px] text-electric-blue" title="View Converted Invoice">
+                                      <ReceiptIndianRupee className="h-3 w-3" /> {String(o.invoice_number || 'Bill')}
                                     </Button>
                                   </Link>
                                 ) : (
-                                  <Button size="sm" variant="emerald" className="h-7 px-2.5 text-xs" onClick={() => openConvertModal(o)} title="Convert Order to Bill">
-                                    <ReceiptIndianRupee className="h-3.5 w-3.5" /> Bill
-                                  </Button>
-                                )}
-                                {remPaise > 0 && defaultUpi && (
-                                  <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => setQrOrder(o)} title="Show Balance UPI QR">
-                                    <QrCode className="h-3.5 w-3.5" />
+                                  <Button size="sm" variant="emerald" className="h-7 px-2 text-[11px]" onClick={() => openConvertModal(o)} title="Convert Order to Bill">
+                                    <ReceiptIndianRupee className="h-3 w-3" /> Bill
                                   </Button>
                                 )}
                                 <Button size="icon" variant="outline" className="h-7 w-7 text-electric-blue" onClick={() => handleEditOrder(o)} title="Edit Print Order">
                                   <Pencil className="h-3.5 w-3.5" />
-                                </Button>
-                                <Button size="icon" variant="outline" className="h-7 w-7" onClick={() => handleRepeatOrder(o)} title="Repeat / Duplicate Order">
-                                  <Copy className="h-3.5 w-3.5" />
                                 </Button>
                                 {waDigits.length === 10 && (
                                   <Button
@@ -1789,12 +1866,63 @@ export default function PrintOrdersPage() {
                                     <MessageCircle className="h-3.5 w-3.5" />
                                   </Button>
                                 )}
-                                <Link href={`/jobs/${o.id}`}>
-                                  <Button size="icon" variant="outline" className="h-7 w-7" title="View Job Card"><Eye className="h-3.5 w-3.5" /></Button>
-                                </Link>
-                                <Button size="icon" variant="outline" onClick={() => setDeleteOrderTarget(o)} title="Delete Order" className="h-7 w-7 text-danger">
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </Button>
+                                <div className="relative">
+                                  <Button
+                                    size="icon"
+                                    variant="outline"
+                                    className="h-7 w-7"
+                                    onClick={() => setOpenMenuId(menuOpen ? null : oid)}
+                                    title="More order actions"
+                                  >
+                                    <MoreVertical className="h-3.5 w-3.5" />
+                                  </Button>
+                                  {menuOpen && (
+                                    <>
+                                      <div className="fixed inset-0 z-30" onClick={() => setOpenMenuId(null)} />
+                                      <div className="absolute right-0 mt-1 w-44 rounded-xl border border-surface-border bg-surface-card shadow-glass p-1 z-40 text-left space-y-0.5">
+                                        {remPaise > 0 && defaultUpi && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenMenuId(null);
+                                              setQrOrder(o);
+                                            }}
+                                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-ink hover:bg-surface-high"
+                                          >
+                                            <QrCode className="h-3.5 w-3.5 text-electric-blue" /> Show Balance QR
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenMenuId(null);
+                                            handleRepeatOrder(o);
+                                          }}
+                                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-ink hover:bg-surface-high"
+                                        >
+                                          <Copy className="h-3.5 w-3.5" /> Repeat Order
+                                        </button>
+                                        <Link
+                                          href={`/jobs/${oid}`}
+                                          onClick={() => setOpenMenuId(null)}
+                                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-ink hover:bg-surface-high"
+                                        >
+                                          <Eye className="h-3.5 w-3.5" /> View Job Card
+                                        </Link>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenMenuId(null);
+                                            setDeleteOrderTarget(o);
+                                          }}
+                                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-danger hover:bg-red-500/10"
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" /> Delete Order
+                                        </button>
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
                               </div>
                             </td>
                           </tr>

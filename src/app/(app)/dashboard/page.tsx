@@ -54,6 +54,7 @@ import {
 import { useApp } from '@/components/providers/AppProvider';
 import { formatDateIST, formatINR, getGreetingIST } from '@/lib/format';
 import { t } from '@/lib/i18n';
+import { SmartAutopilotPanel } from '@/components/common/SmartAutopilotPanel';
 import { Badge, Button, Card, Modal, Skeleton } from '@/components/ui/primitives';
 
 const RANGES = [
@@ -393,6 +394,12 @@ export default function DashboardPage() {
           <ChevronRight className="h-3.5 w-3.5 text-ink-subtle shrink-0" />
         </Link>
       </div>
+
+      {/* 2B. Smart Autopilot Decisions (1-Click Recommended Business Actions) */}
+      <SmartAutopilotPanel
+        compact
+        onOrderUpdated={() => setReloadTick((n) => n + 1)}
+      />
 
       {/* 3. Key Ledger Totals */}
       {loading && !data ? (
