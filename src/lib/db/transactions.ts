@@ -1257,6 +1257,8 @@ export async function receivePurchaseAtomic(
       itemName: string;
       qty: number;
       unitPriceRupees: number;
+      sellingPriceRupees?: number;
+      mrpRupees?: number;
       discountRupees: number;
       taxRate: number;
     }>;
@@ -1354,9 +1356,30 @@ export async function receivePurchaseAtomic(
         }
 
         if (it.itemType === 'product') {
+          const editedSellPaise =
+            it.sellingPriceRupees !== undefined && Number(it.sellingPriceRupees) > 0
+              ? toPaise(it.sellingPriceRupees)
+              : 0;
+          const editedMrpPaise =
+            it.mrpRupees !== undefined && Number(it.mrpRupees) > 0
+              ? toPaise(it.mrpRupees)
+              : editedSellPaise;
           await db
-            .prepare("UPDATE products SET purchase_price_paise = ?, cost_price_paise = ?, updated_at = datetime('now') WHERE id = ?")
-            .run(it.unitPaise, it.unitPaise, it.itemId);
+            .prepare(
+              `UPDATE products
+               SET purchase_price_paise = ?,
+                   cost_price_paise = ?,
+                   selling_price_paise = CASE WHEN ? > 0 THEN ? ELSE selling_price_paise END,
+                   mrp_paise = CASE WHEN ? > 0 THEN ? ELSE mrp_paise END,
+                   updated_at = datetime('now')
+               WHERE id = ?`
+            )
+            .run(it.unitPaise, it.unitPaise, editedSellPaise, editedSellPaise, editedMrpPaise, editedMrpPaise, it.itemId);
+          if (editedSellPaise > 0) {
+            await db
+              .prepare("INSERT INTO product_prices (id, product_id, price_type, price_paise, changed_by) VALUES (?, ?, 'retail', ?, ?)")
+              .run(crypto.randomUUID(), it.itemId, editedSellPaise, params.userId);
+          }
         } else {
           await db
             .prepare(

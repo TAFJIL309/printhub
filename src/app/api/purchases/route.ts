@@ -268,6 +268,8 @@ export async function POST(req: Request) {
         itemName: itemName || 'Item',
         qty: Number(it.qty || 0),
         unitPriceRupees: unitCost,
+        sellingPriceRupees: Number(it.sellingPriceRupees || 0) > 0 ? Number(it.sellingPriceRupees) : undefined,
+        mrpRupees: Number(it.mrpRupees || 0) > 0 ? Number(it.mrpRupees) : undefined,
         discountRupees: Number(it.discountRupees || 0),
         taxRate,
       });

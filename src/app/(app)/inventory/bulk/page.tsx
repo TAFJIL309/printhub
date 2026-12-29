@@ -8,6 +8,7 @@ import {
   Download,
   Minus,
   Plus,
+  RotateCcw,
   Save,
   Search,
   Upload,
@@ -18,7 +19,7 @@ import { applyMarkupFromCost, applyPercentAdjustment } from '@/lib/price-markup'
 import { downloadCsv, downloadExcel, downloadPdfTable } from '@/lib/export';
 import { optimizeImageForUpload } from '@/lib/image-optimize';
 import { useApp } from '@/components/providers/AppProvider';
-import { BulkPercentRateBar, PRESET_MARGIN_PERCENTS, RowPercentCell } from '@/components/inventory/RatePercentControl';
+import { BULK_PRESET_PERCENTS, BulkPercentRateBar, RowPercentCell } from '@/components/inventory/RatePercentControl';
 import { Badge, Button, Card, Input, NumericInput, PageHeader } from '@/components/ui/primitives';
 
 interface EditableRow {
@@ -55,40 +56,53 @@ export default function BulkStockUpdatePage() {
   const [syncMrp, setSyncMrp] = useState(false);
 
   useEffect(() => {
-    if (!branchId && branches[0]) setBranchId(branches[0].id);
-  }, [branches, branchId]);
+    if (selectedBranchId && selectedBranchId !== branchId) {
+      setBranchId(selectedBranchId);
+    } else if (!branchId && branches[0]) {
+      setBranchId(branches[0].id);
+    }
+  }, [branches, branchId, selectedBranchId]);
 
   const load = async (bId: string) => {
-    const qs = bId ? `?branchId=${encodeURIComponent(bId)}` : '';
-    const res = await fetch(`/api/products${qs}`);
-    const d = await res.json();
-    const costAllowed = Boolean(d.canSeeCost ?? true);
-    setCanSeeCost(costAllowed);
-    if (!costAllowed) setRateMode('selling_delta');
-    const mapped: EditableRow[] = (d.products || []).map((p: Record<string, unknown>) => ({
-      id: String(p.id),
-      sku: String(p.sku),
-      name: String(p.name),
-      unit: String(p.unit || 'pcs'),
-      image_url: (p.image_url as string) || null,
-      purchasePriceRupees: Number(p.cost_price_paise || p.purchase_price_paise || 0) / 100,
-      origStock: Number(p.current_stock || 0),
-      stockQty: Number(p.current_stock || 0),
-      origSell: Number(p.selling_price_paise || 0) / 100,
-      sellingPriceRupees: Number(p.selling_price_paise || 0) / 100,
-      origMrp: Number(p.mrp_paise || 0) / 100,
-      mrpRupees: Number(p.mrp_paise || 0) / 100,
-      origMin: Number(p.min_stock || 0),
-      minStock: Number(p.min_stock || 0),
-      origRack: String(p.rack_number || ''),
-      rackNumber: String(p.rack_number || ''),
-    }));
-    setRows(mapped);
-    setSelectedIds(new Set());
+    try {
+      const qs = bId ? `?branchId=${encodeURIComponent(bId)}` : '';
+      const res = await fetch(`/api/products${qs}`, { cache: 'no-store' });
+      const d = await res.json();
+      if (!res.ok) {
+        toast({ title: d.error || 'Could not load products', tone: 'error' });
+        return;
+      }
+      const costAllowed = Boolean(d.canSeeCost ?? true);
+      setCanSeeCost(costAllowed);
+      if (!costAllowed) setRateMode('selling_delta');
+      const mapped: EditableRow[] = (d.products || []).map((p: Record<string, unknown>) => ({
+        id: String(p.id),
+        sku: String(p.sku),
+        name: String(p.name),
+        unit: String(p.unit || 'pcs'),
+        image_url: (p.image_url as string) || null,
+        purchasePriceRupees: Number(p.cost_price_paise || p.purchase_price_paise || 0) / 100,
+        origStock: Number(p.current_stock || 0),
+        stockQty: Number(p.current_stock || 0),
+        origSell: Number(p.selling_price_paise || 0) / 100,
+        sellingPriceRupees: Number(p.selling_price_paise || 0) / 100,
+        origMrp: Number(p.mrp_paise || 0) / 100,
+        mrpRupees: Number(p.mrp_paise || 0) / 100,
+        origMin: Number(p.min_stock || 0),
+        minStock: Number(p.min_stock || 0),
+        origRack: String(p.rack_number || ''),
+        rackNumber: String(p.rack_number || ''),
+      }));
+      setRows(mapped);
+      setSelectedIds(new Set());
+    } catch (err) {
+      toast({ title: err instanceof Error ? err.message : 'Failed to fetch products', tone: 'error' });
+    }
   };
 
   useEffect(() => {
     if (branchId) load(branchId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [branchId]);
 
   const filtered = useMemo(() => {
@@ -117,14 +131,35 @@ export default function BulkStockUpdatePage() {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   };
 
+  const handleResetAll = () => {
+    setRows((prev) =>
+      prev.map((r) => ({
+        ...r,
+        stockQty: r.origStock,
+        sellingPriceRupees: r.origSell,
+        mrpRupees: r.origMrp,
+        minStock: r.origMin,
+        rackNumber: r.origRack,
+      }))
+    );
+    toast({ title: 'Reset all unsaved changes', tone: 'info' });
+  };
+
   const applyBulkAdd = (delta: number) => {
-    if (selectedIds.size === 0) return toast({ title: 'Select at least one product checkbox first.', tone: 'warning' });
+    const targetIds = selectedIds.size > 0 ? selectedIds : new Set(filtered.map((r) => r.id));
+    if (targetIds.size === 0) {
+      return toast({ title: 'No products found to update.', tone: 'warning' });
+    }
     setRows((prev) =>
       prev.map((r) =>
-        selectedIds.has(r.id) ? { ...r, stockQty: Math.max(0, Number((r.stockQty + delta).toFixed(2))) } : r
+        targetIds.has(r.id) ? { ...r, stockQty: Math.max(0, Number((r.stockQty + delta).toFixed(2))) } : r
       )
     );
-    toast({ title: `Applied ${delta > 0 ? '+' : ''}${delta} stock to ${selectedIds.size} item(s)`, tone: 'info' });
+    toast({
+      title: `Applied ${delta > 0 ? '+' : ''}${delta} stock to ${targetIds.size} item(s)`,
+      description: 'Click Save All Changes to save permanently.',
+      tone: 'info',
+    });
   };
 
   const applyRowPercent = (r: EditableRow, pct: number, modeOverride?: 'cost_markup' | 'selling_delta') => {
@@ -142,6 +177,7 @@ export default function BulkStockUpdatePage() {
       ...r,
       sellingPriceRupees: nextSell,
       mrpRupees: nextMrp,
+      usedCost: useCost,
     };
   };
 
@@ -150,12 +186,30 @@ export default function BulkStockUpdatePage() {
     if (targetIds.size === 0) {
       return toast({ title: 'No products found to update.', tone: 'warning' });
     }
+    let costBased = 0;
+    let sellingBased = 0;
     setRows((prev) =>
-      prev.map((r) => (targetIds.has(r.id) ? applyRowPercent(r, pct) : r))
+      prev.map((r) => {
+        if (!targetIds.has(r.id)) return r;
+        const next = applyRowPercent(r, pct);
+        if (next.usedCost) costBased += 1;
+        else sellingBased += 1;
+        return {
+          ...r,
+          sellingPriceRupees: next.sellingPriceRupees,
+          mrpRupees: next.mrpRupees,
+        };
+      })
     );
+    const desc =
+      rateMode === 'cost_markup' && canSeeCost
+        ? sellingBased > 0
+          ? `${costBased} updated from Cost + ${pct}%, ${sellingBased} (no Cost) from Selling ${pct > 0 ? '+' : ''}${pct}%. Now click Save!`
+          : `Set Selling = Purchase + ${pct}% for ${costBased} item(s). Now click Save!`
+        : `Adjusted current Selling by ${pct > 0 ? '+' : ''}${pct}% for ${targetIds.size} item(s). Now click Save!`;
     toast({
       title: `Updated ${targetIds.size} item(s) with ${pct > 0 ? '+' : ''}${pct}%`,
-      description: 'Review rates below and press Save All Changes.',
+      description: desc,
       tone: 'info',
     });
   };
@@ -187,32 +241,50 @@ export default function BulkStockUpdatePage() {
     if (changedRows.length === 0) {
       return toast({ title: 'No changes to save yet.', tone: 'info' });
     }
+    const targetBranch = branchId || branches[0]?.id || user?.defaultBranchId || '';
+    if (!targetBranch) {
+      return toast({ title: 'Branch not selected — please reload the page.', tone: 'error' });
+    }
     setSaving(true);
     try {
       const res = await fetch('/api/products/bulk-update', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          branchId,
+          branchId: targetBranch,
           reason,
           items: changedRows.map((r) => ({
             id: r.id,
-            stockQty: r.stockQty,
-            sellingPriceRupees: r.sellingPriceRupees,
-            mrpRupees: r.mrpRupees,
-            minStock: r.minStock,
-            rackNumber: r.rackNumber,
+            ...(r.stockQty !== r.origStock ? { stockQty: Math.max(0, Number(r.stockQty) || 0) } : {}),
+            sellingPriceRupees: Math.max(0, Number(r.sellingPriceRupees) || 0),
+            mrpRupees: Math.max(0, Number(r.mrpRupees) || 0),
+            minStock: Math.max(0, Number(r.minStock) || 0),
+            rackNumber: String(r.rackNumber || '').slice(0, 80),
           })),
         }),
       });
-      const d = await res.json();
-      if (!res.ok) return toast({ title: d.error, tone: 'error' });
+      const text = await res.text();
+      let d: Record<string, unknown> = {};
+      try {
+        d = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+      } catch {
+        throw new Error(res.ok ? 'Invalid server response' : `Save failed (HTTP ${res.status})`);
+      }
+      if (!res.ok) {
+        return toast({ title: String(d.error || `Save failed (HTTP ${res.status})`), tone: 'error' });
+      }
       toast({
-        title: `Updated ${d.updatedProducts} product(s)!`,
-        description: `Stock movements recorded for ${d.stockChangedCount} item(s).`,
+        title: `Saved ${String(d.updatedProducts || changedRows.length)} product(s)!`,
+        description: `Prices updated: ${String(d.priceChangedCount ?? 0)} · Stock changes: ${String(d.stockChangedCount ?? 0)}`,
         tone: 'success',
       });
-      await load(branchId);
+      await load(targetBranch);
+    } catch (err) {
+      toast({
+        title: 'Save failed',
+        description: err instanceof Error ? err.message : 'Network or server error while saving.',
+        tone: 'error',
+      });
     } finally {
       setSaving(false);
     }
@@ -261,10 +333,20 @@ export default function BulkStockUpdatePage() {
     <div className="space-y-4 pb-24">
       <PageHeader
         title="Bulk Stock & Rate Editor"
-        subtitle="Update stock, percentage margins (5%, 10%, 20%), selling rates & product photos in bulk"
+        subtitle="Update stock, percentage margins (5%, 10%, 20%, 50%, custom %), selling rates & photos in bulk"
         badge={changedRows.length > 0 ? <Badge tone="yellow">{changedRows.length} unsaved change(s)</Badge> : undefined}
         actions={
           <>
+            {changedRows.length > 0 && (
+              <>
+                <Button variant="outline" size="sm" onClick={handleResetAll} disabled={saving}>
+                  <RotateCcw className="h-3.5 w-3.5" /> Reset
+                </Button>
+                <Button variant="emerald" size="sm" onClick={handleSaveAll} disabled={saving}>
+                  <Save className="h-3.5 w-3.5" /> {saving ? 'Saving...' : `Save All (${changedRows.length})`}
+                </Button>
+              </>
+            )}
             <Link href="/inventory"><Button variant="outline" size="sm"><ArrowLeft className="h-3.5 w-3.5" /> Inventory</Button></Link>
             <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-[10px] border border-surface-border bg-surface-card text-xs font-medium cursor-pointer hover:bg-surface-high">
               <Upload className="h-3.5 w-3.5" /> Load Sheet
@@ -282,7 +364,7 @@ export default function BulkStockUpdatePage() {
         <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border border-emerald-green bg-emerald-500/10 dark:bg-emerald-500/15">
           <div>
             <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">1. Bulk Stock &amp; % Rate Editor</div>
-            <div className="text-[11px] text-ink-subtle">Edit stock, 5/10/20% rates &amp; photos in bulk</div>
+            <div className="text-[11px] text-ink-subtle">Edit stock, 5/10/20/50% rates &amp; photos in bulk</div>
           </div>
           <Badge tone="green">Active</Badge>
         </div>
@@ -323,6 +405,11 @@ export default function BulkStockUpdatePage() {
             <Button size="sm" variant="outline" onClick={() => applyBulkAdd(10)}>+10 Stock</Button>
             <Button size="sm" variant="outline" onClick={() => applyBulkAdd(50)}>+50 Stock</Button>
             <Button size="sm" variant="outline" onClick={() => applyBulkAdd(-5)}>-5 Stock</Button>
+            {changedRows.length > 0 && (
+              <Button size="sm" variant="emerald" disabled={saving} onClick={handleSaveAll}>
+                <Save className="h-3.5 w-3.5" /> {saving ? 'Saving...' : `Save (${changedRows.length})`}
+              </Button>
+            )}
           </div>
         </div>
 
@@ -334,6 +421,9 @@ export default function BulkStockUpdatePage() {
           syncMrp={syncMrp}
           onSyncMrpChange={setSyncMrp}
           onApplyPercent={applyBulkPercentPrice}
+          onInvalidCustomPercent={() =>
+            toast({ title: 'Enter a valid percentage like 10, 50, or -15', tone: 'warning' })
+          }
         />
       </Card>
 
@@ -361,7 +451,7 @@ export default function BulkStockUpdatePage() {
               {filtered.map((r) => {
                 const isDirty = r.stockQty !== r.origStock || r.sellingPriceRupees !== r.origSell || r.mrpRupees !== r.origMrp || r.minStock !== r.origMin || r.rackNumber !== r.origRack;
                 return (
-                  <tr key={r.id} className={isDirty ? 'bg-blue-500/5' : 'hover:bg-surface-low/50'}>
+                  <tr key={r.id} className={isDirty ? 'bg-blue-500/10' : 'hover:bg-surface-low/50'}>
                     <td className="py-2.5 px-2.5 text-center">
                       <input
                         type="checkbox"
@@ -407,9 +497,9 @@ export default function BulkStockUpdatePage() {
                     </td>
                     <td className="py-2.5 px-2">
                       <div className="flex items-center justify-center gap-1">
-                        <button onClick={() => patchRow(r.id, { stockQty: Math.max(0, r.stockQty - 1) })} className="h-7 w-6 rounded-lg border border-surface-border flex items-center justify-center hover:bg-surface-high"><Minus className="h-3 w-3" /></button>
+                        <button type="button" onClick={() => patchRow(r.id, { stockQty: Math.max(0, r.stockQty - 1) })} className="h-7 w-6 rounded-lg border border-surface-border flex items-center justify-center hover:bg-surface-high"><Minus className="h-3 w-3" /></button>
                         <NumericInput min={0} value={r.stockQty} onValueChange={(v) => patchRow(r.id, { stockQty: v })} className="w-16 h-7 text-center text-xs px-1" />
-                        <button onClick={() => patchRow(r.id, { stockQty: r.stockQty + 1 })} className="h-7 w-6 rounded-lg border border-surface-border flex items-center justify-center hover:bg-surface-high"><Plus className="h-3 w-3" /></button>
+                        <button type="button" onClick={() => patchRow(r.id, { stockQty: r.stockQty + 1 })} className="h-7 w-6 rounded-lg border border-surface-border flex items-center justify-center hover:bg-surface-high"><Plus className="h-3 w-3" /></button>
                       </div>
                     </td>
                     <td className="py-2.5 px-2 text-right"><NumericInput min={0} value={r.minStock} onValueChange={(v) => patchRow(r.id, { minStock: v })} className="w-14 h-7 text-right text-xs ml-auto px-1" /></td>
@@ -489,9 +579,9 @@ export default function BulkStockUpdatePage() {
 
               <div className="grid grid-cols-3 gap-2 items-center">
                 <div className="col-span-2 flex items-center gap-1.5">
-                  <button onClick={() => patchRow(r.id, { stockQty: Math.max(0, r.stockQty - 1) })} className="h-10 w-10 rounded-xl border border-surface-border bg-surface-low flex items-center justify-center active:scale-95"><Minus className="h-4 w-4" /></button>
+                  <button type="button" onClick={() => patchRow(r.id, { stockQty: Math.max(0, r.stockQty - 1) })} className="h-10 w-10 rounded-xl border border-surface-border bg-surface-low flex items-center justify-center active:scale-95"><Minus className="h-4 w-4" /></button>
                   <NumericInput min={0} value={r.stockQty} onValueChange={(v) => patchRow(r.id, { stockQty: v })} className="h-10 text-center font-bold text-base" />
-                  <button onClick={() => patchRow(r.id, { stockQty: r.stockQty + 1 })} className="h-10 w-10 rounded-xl border border-surface-border bg-surface-low flex items-center justify-center active:scale-95"><Plus className="h-4 w-4" /></button>
+                  <button type="button" onClick={() => patchRow(r.id, { stockQty: r.stockQty + 1 })} className="h-10 w-10 rounded-xl border border-surface-border bg-surface-low flex items-center justify-center active:scale-95"><Plus className="h-4 w-4" /></button>
                 </div>
                 <div>
                   <NumericInput min={0} value={r.sellingPriceRupees} onValueChange={(v) => patchRow(r.id, { sellingPriceRupees: v })} className="h-10 text-right text-xs" placeholder="Rate ₹" />
@@ -501,7 +591,7 @@ export default function BulkStockUpdatePage() {
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-surface-border text-xs">
                 <span className="text-[11px] text-ink-subtle font-medium">Rate %:</span>
                 <div className="flex flex-wrap gap-1">
-                  {PRESET_MARGIN_PERCENTS.map((pct) => (
+                  {BULK_PRESET_PERCENTS.map((pct) => (
                     <button
                       key={pct}
                       type="button"
@@ -525,15 +615,22 @@ export default function BulkStockUpdatePage() {
       </div>
 
       {/* Sticky Save Bar (Desktop + Mobile) */}
-      <div className="fixed bottom-16 lg:bottom-4 left-3 right-3 lg:left-[280px] lg:right-6 z-30">
-        <div className="max-w-3xl mx-auto bg-deep-navy text-white rounded-2xl shadow-glass px-4 py-3 flex items-center justify-between gap-3">
+      <div className="fixed bottom-16 lg:bottom-4 left-3 right-3 lg:left-[260px] lg:right-6 z-40">
+        <div className="max-w-3xl mx-auto bg-deep-navy text-white rounded-2xl shadow-glass px-4 py-3 flex items-center justify-between gap-3 border border-white/10">
           <div className="text-xs sm:text-sm">
             <strong>{changedRows.length}</strong> product(s) modified
-            <span className="hidden sm:inline text-slate-300 ml-2">· Saves atomically with stock movements & price history</span>
+            <span className="hidden sm:inline text-slate-300 ml-2">· Saves atomically with stock movements &amp; price history</span>
           </div>
-          <Button variant="emerald" size="md" disabled={saving || changedRows.length === 0} onClick={handleSaveAll}>
-            <Save className="h-4 w-4" /> {saving ? 'Saving...' : `Save All (${changedRows.length})`}
-          </Button>
+          <div className="flex items-center gap-2">
+            {changedRows.length > 0 && (
+              <Button variant="outline" size="sm" disabled={saving} onClick={handleResetAll} className="border-white/25 text-white hover:bg-white/10 bg-transparent">
+                <RotateCcw className="h-3.5 w-3.5" /> Reset
+              </Button>
+            )}
+            <Button variant="emerald" size="md" disabled={saving || changedRows.length === 0} onClick={handleSaveAll}>
+              <Save className="h-4 w-4" /> {saving ? 'Saving...' : `Save All (${changedRows.length})`}
+            </Button>
+          </div>
         </div>
       </div>
     </div>

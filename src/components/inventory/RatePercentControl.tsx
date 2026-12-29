@@ -1,11 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Percent } from 'lucide-react';
-import { computeMarginPercent } from '@/lib/price-markup';
+import { computeMarginPercent, parsePercentInput } from '@/lib/price-markup';
 import { Button } from '@/components/ui/primitives';
 
 export const PRESET_MARGIN_PERCENTS = [5, 10, 20] as const;
+export const BULK_PRESET_PERCENTS = [5, 10, 20, 50] as const;
 
 export function RowPercentCell({
   costPrice,
@@ -23,13 +24,26 @@ export function RowPercentCell({
   const hasCost = useCostBase && costPrice > 0;
   const livePct = hasCost ? computeMarginPercent(costPrice, sellingPrice) : null;
   const [draft, setDraft] = useState(livePct !== null ? String(livePct) : '');
+  const [isFocused, setIsFocused] = useState(false);
+  const skipBlurDeltaRef = useRef(false);
 
   useEffect(() => {
-    if (livePct !== null) setDraft(String(livePct));
-  }, [livePct]);
+    if (!isFocused) {
+      setDraft(livePct !== null ? String(livePct) : '');
+    }
+  }, [livePct, isFocused]);
+
+  const commitDeltaInput = (raw: string) => {
+    const parsed = parsePercentInput(raw);
+    if (parsed === null) return;
+    onSelectPercent(parsed);
+    if (!hasCost) {
+      setDraft('');
+    }
+  };
 
   return (
-    <div className="flex flex-col items-center gap-1 min-w-[126px]">
+    <div className="flex flex-col items-center gap-1 min-w-[128px]">
       <div className="inline-flex items-center gap-0.5 rounded-lg border border-surface-border bg-surface-low p-0.5">
         {presets.map((p) => {
           const active = livePct !== null && Math.abs(livePct - p) < 0.15;
@@ -38,7 +52,8 @@ export function RowPercentCell({
               key={p}
               type="button"
               onClick={() => {
-                setDraft(String(p));
+                skipBlurDeltaRef.current = true;
+                setDraft(hasCost ? String(p) : '');
                 onSelectPercent(p);
               }}
               className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-mono font-bold transition-colors ${
@@ -59,23 +74,44 @@ export function RowPercentCell({
       </div>
       <div className="flex items-center gap-0.5">
         <input
-          type="number"
-          step="any"
+          type="text"
+          inputMode="decimal"
           value={draft}
+          onFocus={() => {
+            setIsFocused(true);
+            skipBlurDeltaRef.current = false;
+          }}
           onChange={(e) => {
             const raw = e.target.value;
             setDraft(raw);
-            if (raw.trim() === '' || raw === '-' || raw === '.') return;
-            const parsed = Number(raw);
-            if (Number.isFinite(parsed) && hasCost) {
+            skipBlurDeltaRef.current = false;
+            if (!hasCost) return;
+            const trimmed = raw.trim();
+            if (trimmed.endsWith('.')) return;
+            const parsed = parsePercentInput(raw);
+            if (parsed !== null) {
               onSelectPercent(parsed);
             }
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !hasCost) {
+            if (e.key === 'Enter') {
               e.preventDefault();
-              const parsed = Number(draft);
-              if (Number.isFinite(parsed)) onSelectPercent(parsed);
+              skipBlurDeltaRef.current = true;
+              commitDeltaInput(draft);
+              (e.target as HTMLInputElement).blur();
+            }
+          }}
+          onBlur={() => {
+            setIsFocused(false);
+            if (skipBlurDeltaRef.current) {
+              skipBlurDeltaRef.current = false;
+              return;
+            }
+            const parsed = parsePercentInput(draft);
+            if (parsed !== null) {
+              commitDeltaInput(draft);
+            } else if (hasCost && livePct !== null) {
+              setDraft(String(livePct));
             }
           }}
           placeholder={hasCost ? 'Margin' : '+/- %'}
@@ -86,10 +122,12 @@ export function RowPercentCell({
         {!hasCost && (
           <button
             type="button"
-            onClick={() => {
-              const parsed = Number(draft);
-              if (Number.isFinite(parsed)) onSelectPercent(parsed);
+            onMouseDown={(e) => {
+              // Run before onBlur so blur does not double-apply
+              e.preventDefault();
+              skipBlurDeltaRef.current = true;
             }}
+            onClick={() => commitDeltaInput(draft)}
             className="px-1.5 h-6 rounded bg-electric-blue/15 text-electric-blue font-bold text-[10px] hover:bg-electric-blue/25"
             title="Apply custom % change to Selling Price"
           >
@@ -109,6 +147,7 @@ export function BulkPercentRateBar({
   syncMrp,
   onSyncMrpChange,
   onApplyPercent,
+  onInvalidCustomPercent,
 }: {
   targetLabel: string;
   mode: 'cost_markup' | 'selling_delta';
@@ -117,8 +156,19 @@ export function BulkPercentRateBar({
   syncMrp: boolean;
   onSyncMrpChange: (v: boolean) => void;
   onApplyPercent: (pct: number) => void;
+  onInvalidCustomPercent?: () => void;
 }) {
   const [customPct, setCustomPct] = useState('');
+
+  const submitCustom = () => {
+    const val = parsePercentInput(customPct);
+    if (val === null) {
+      onInvalidCustomPercent?.();
+      return;
+    }
+    onApplyPercent(val);
+    setCustomPct('');
+  };
 
   return (
     <div className="rounded-xl bg-surface-low border border-surface-border p-3 flex flex-wrap items-center justify-between gap-2.5 text-xs">
@@ -138,6 +188,7 @@ export function BulkPercentRateBar({
                   ? 'bg-electric-blue text-white'
                   : 'text-ink-subtle hover:text-ink'
               }`}
+              title="Set Selling = Purchase Cost + %"
             >
               Purchase + %
             </button>
@@ -149,6 +200,7 @@ export function BulkPercentRateBar({
                   ? 'bg-electric-blue text-white'
                   : 'text-ink-subtle hover:text-ink'
               }`}
+              title="Increase or decrease current Selling Price by %"
             >
               Selling +/- %
             </button>
@@ -164,10 +216,16 @@ export function BulkPercentRateBar({
           />
           Sync MRP
         </label>
+
+        <span className="hidden 2xl:inline text-[10.5px] text-ink-subtle">
+          {mode === 'cost_markup' && canUseCostMode
+            ? 'Sets Selling = Purchase + %'
+            : 'Adjusts current Selling by +/- %'}
+        </span>
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        {PRESET_MARGIN_PERCENTS.map((pct) => (
+        {BULK_PRESET_PERCENTS.map((pct) => (
           <Button
             key={pct}
             type="button"
@@ -180,7 +238,7 @@ export function BulkPercentRateBar({
           </Button>
         ))}
         {mode === 'selling_delta' &&
-          [-5, -10].map((pct) => (
+          [-5, -10, -20].map((pct) => (
             <Button
               key={pct}
               type="button"
@@ -195,10 +253,16 @@ export function BulkPercentRateBar({
 
         <div className="inline-flex items-center gap-1 ml-1">
           <input
-            type="number"
-            step="any"
+            type="text"
+            inputMode="decimal"
             value={customPct}
             onChange={(e) => setCustomPct(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                submitCustom();
+              }
+            }}
             placeholder="Custom %"
             className="w-20 h-7 px-2 rounded-lg border border-surface-border bg-surface-card text-xs font-mono text-ink focus:outline-none focus:ring-1 focus:ring-electric-blue"
             aria-label="Custom percentage rate"
@@ -206,11 +270,7 @@ export function BulkPercentRateBar({
           <Button
             type="button"
             size="sm"
-            onClick={() => {
-              const val = Number(customPct);
-              if (!Number.isFinite(val) || customPct.trim() === '') return;
-              onApplyPercent(val);
-            }}
+            onClick={submitCustom}
             className="h-7 px-2.5 text-xs"
           >
             Apply %

@@ -19,7 +19,7 @@ const { resetErpDatabase } = await import('../src/lib/db/full-reset.ts');
 const { getBalanceSheet, getTrialBalance, getProfitAndLoss } = await import('../src/lib/db/accounting.ts');
 const { answerBusinessQuery } = await import('../src/lib/ai-engine.ts');
 const { analyzeShopAutopilot } = await import('../src/lib/autopilot.ts');
-const { applyMarkupFromCost, applyPercentAdjustment, computeMarginPercent } = await import('../src/lib/price-markup.ts');
+const { applyMarkupFromCost, applyPercentAdjustment, computeMarginPercent, parsePercentInput } = await import('../src/lib/price-markup.ts');
 const {
   computePrintOrderItemArea,
   computePrintOrderItemTotal,
@@ -787,15 +787,75 @@ test('analyzeShopAutopilot detects unbilled ready orders, overdue orders, udhaar
   assert.equal(overdueDec.items[0].actionType, 'convert_to_bill', 'Ready unbilled overdue order recommends Convert -> Bill');
 });
 
-test('Price markup helpers calculate 5%, 10%, 20%, custom % and live margin accurately', () => {
+test('Price markup helpers calculate 5%, 10%, 20%, 50%, custom % and live margin accurately', () => {
   assert.equal(applyMarkupFromCost(190, 5), 199.5);
   assert.equal(applyMarkupFromCost(190, 10), 209);
   assert.equal(applyMarkupFromCost(190, 20), 228);
   assert.equal(applyMarkupFromCost(75, 20), 90);
+  assert.equal(applyMarkupFromCost(75, 50), 112.5);
   assert.equal(applyMarkupFromCost(0, 20), 0);
   assert.equal(applyPercentAdjustment(200, 10), 220);
+  assert.equal(applyPercentAdjustment(118.8, 50), 178.2);
   assert.equal(applyPercentAdjustment(200, -10), 180);
   assert.equal(computeMarginPercent(190, 228), 20);
   assert.equal(computeMarginPercent(190, 199.5), 5);
   assert.equal(computeMarginPercent(0, 100), 0);
+  assert.equal(parsePercentInput('50'), 50);
+  assert.equal(parsePercentInput('50%'), 50);
+  assert.equal(parsePercentInput(' +10 % '), 10);
+  assert.equal(parsePercentInput('-12.5%'), -12.5);
+  assert.equal(parsePercentInput(''), null);
+  assert.equal(parsePercentInput('.'), null);
+});
+
+test('receivePurchaseAtomic updates existing product sellingPrice & MRP from bill import', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+  const prodId = 'test-prod-price-01';
+  const supId = 'test-sup-price-01';
+
+  rawDb
+    .prepare(
+      "INSERT OR IGNORE INTO suppliers (id, business_id, supplier_code, name) VALUES (?, 'demo-biz-0001', 'SUP-PRICE-1', 'Price Sync Supplier')"
+    )
+    .run(supId);
+  rawDb
+    .prepare(
+      "INSERT OR IGNORE INTO products (id, business_id, sku, barcode, name, purchase_price_paise, cost_price_paise, selling_price_paise, mrp_paise) VALUES (?, 'demo-biz-0001', 'SKU-PRICE-1', 'BC-PRICE-1', 'Price Sync Tee', 7500, 7500, 9000, 9000)"
+    )
+    .run(prodId);
+
+  await receivePurchaseAtomic(db, {
+    businessId: 'demo-biz-0001',
+    branchId: 'demo-br-barhi',
+    supplierId: supId,
+    invoiceNumber: `PUR-PRICE-${Date.now()}`,
+    purchaseDate: '2026-12-29',
+    discountRupees: 0,
+    transportRupees: 0,
+    otherChargesRupees: 0,
+    paidRupees: 0,
+    paymentMode: 'credit',
+    status: 'received',
+    userId: 'demo-u-owner',
+    userName: 'Tafjil',
+    items: [
+      {
+        itemType: 'product',
+        itemId: prodId,
+        itemName: 'Price Sync Tee',
+        qty: 2,
+        unitPriceRupees: 100,
+        sellingPriceRupees: 150,
+        mrpRupees: 165,
+        discountRupees: 0,
+        taxRate: 0,
+      },
+    ],
+  });
+
+  const updated = rawDb.prepare('SELECT purchase_price_paise, selling_price_paise, mrp_paise FROM products WHERE id = ?').get(prodId);
+  assert.equal(updated.purchase_price_paise, 10000);
+  assert.equal(updated.selling_price_paise, 15000);
+  assert.equal(updated.mrp_paise, 16500);
 });

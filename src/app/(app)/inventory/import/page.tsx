@@ -25,7 +25,7 @@ import { optimizeImageForUpload } from '@/lib/image-optimize';
 import { preprocessImageForOcr } from '@/lib/image-preprocess';
 import { extractPdfOnClient, renderPdfPagesToImages } from '@/lib/pdf-client-extract';
 import { useApp } from '@/components/providers/AppProvider';
-import { BulkPercentRateBar, PRESET_MARGIN_PERCENTS, RowPercentCell } from '@/components/inventory/RatePercentControl';
+import { BULK_PRESET_PERCENTS, BulkPercentRateBar, RowPercentCell } from '@/components/inventory/RatePercentControl';
 import { Badge, Button, Card, Input, Label, NumericInput, PageHeader, Select, Textarea } from '@/components/ui/primitives';
 
 interface SupplierOption {
@@ -92,7 +92,7 @@ export default function PhotoPdfImportPage() {
         if (d?.suppliers) setSuppliers(d.suppliers);
       })
       .catch(() => undefined);
-    fetch('/api/products')
+    fetch('/api/products', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (Array.isArray(d?.products)) {
@@ -995,6 +995,9 @@ export default function PhotoPdfImportPage() {
             syncMrp={syncMrp}
             onSyncMrpChange={setSyncMrp}
             onApplyPercent={applyImportBulkPercent}
+            onInvalidCustomPercent={() =>
+              toast({ title: 'Enter a valid percentage like 10, 50, or -15', tone: 'warning' })
+            }
           />
 
           <div className="hidden xl:block overflow-x-auto">
@@ -1120,7 +1123,7 @@ export default function PhotoPdfImportPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-border">
                     <span className="text-[11px] text-ink-subtle font-medium">Rate %:</span>
                     <div className="flex flex-wrap gap-1">
-                      {PRESET_MARGIN_PERCENTS.map((pct) => (
+                      {BULK_PRESET_PERCENTS.map((pct) => (
                         <button
                           key={pct}
                           type="button"

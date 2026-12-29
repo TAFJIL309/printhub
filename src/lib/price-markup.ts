@@ -2,6 +2,19 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+/** Parse a user-typed percentage like "50", "50%", "+10", "-5.5%" into a finite number, or null. */
+export function parsePercentInput(raw: string): number | null {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/%/g, '')
+    .replace(/\s+/g, '');
+  if (!cleaned || cleaned === '-' || cleaned === '+' || cleaned === '.' || cleaned === '-.' || cleaned === '+.') {
+    return null;
+  }
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /** Compute Selling Price from Purchase/Cost Price + margin % (e.g. 190 + 10% = 209). */
 export function applyMarkupFromCost(purchaseRupees: number, marginPercent: number): number {
   const safeCost = Math.max(0, Number(purchaseRupees || 0));

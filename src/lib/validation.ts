@@ -193,6 +193,8 @@ export const purchaseSchema = z.object({
       itemName: z.string().min(1),
       qty: z.number().positive(),
       unitPriceRupees: z.number().nonnegative(),
+      sellingPriceRupees: z.number().nonnegative().optional(),
+      mrpRupees: z.number().nonnegative().optional(),
       discountRupees: z.number().nonnegative().default(0),
       taxRate: z.number().min(0).max(100).default(0),
     })
@@ -273,6 +275,8 @@ export const quotationSchema = z.object({
       heightFt: z.number().nonnegative().nullable().optional(),
       qty: z.number().positive(),
       unitPriceRupees: z.number().nonnegative(),
+      sellingPriceRupees: z.number().nonnegative().optional(),
+      mrpRupees: z.number().nonnegative().optional(),
       discountRupees: z.number().nonnegative().default(0),
       taxRate: z.number().min(0).max(100).default(0),
     })

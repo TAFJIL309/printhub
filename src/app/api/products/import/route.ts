@@ -109,8 +109,40 @@ export async function POST(req: Request) {
               )
               .run(crypto.randomUUID(), auth.user.businessId, targetBranch, existing.id, qtyToAdd, costP || existing.cost_price_paise, `Added via ${source}`, auth.user.userId);
           }
-          if (img) {
-            await db.prepare('UPDATE products SET image_url = COALESCE(image_url, ?) WHERE id = ?').run(img, existing.id);
+          // Update edited selling price, MRP & cost when supplied in import review table
+          if (sellP > 0 || mrpP > 0 || costP > 0 || img) {
+            await db
+              .prepare(
+                `UPDATE products
+                 SET purchase_price_paise = CASE WHEN ? > 0 THEN ? ELSE purchase_price_paise END,
+                     cost_price_paise = CASE WHEN ? > 0 THEN ? ELSE cost_price_paise END,
+                     selling_price_paise = CASE WHEN ? > 0 THEN ? ELSE selling_price_paise END,
+                     mrp_paise = CASE WHEN ? > 0 THEN ? ELSE mrp_paise END,
+                     wholesale_price_paise = CASE WHEN ? > 0 THEN ? ELSE wholesale_price_paise END,
+                     image_url = COALESCE(image_url, ?),
+                     updated_at = datetime('now')
+                 WHERE id = ? AND business_id = ?`
+              )
+              .run(
+                costP,
+                costP,
+                costP,
+                costP,
+                r.sellingPrice !== undefined && Number(r.sellingPrice) > 0 ? sellP : 0,
+                sellP,
+                r.mrp !== undefined && Number(r.mrp) > 0 ? mrpP : 0,
+                mrpP,
+                r.wholesalePrice !== undefined && Number(r.wholesalePrice) > 0 ? whP : 0,
+                whP,
+                img,
+                existing.id,
+                auth.user.businessId
+              );
+            if (r.sellingPrice !== undefined && Number(r.sellingPrice) > 0) {
+              await db
+                .prepare("INSERT INTO product_prices (id, product_id, price_type, price_paise, changed_by) VALUES (?, ?, 'retail', ?, ?)")
+                .run(crypto.randomUUID(), existing.id, sellP, auth.user.userId);
+            }
           }
           updated += 1;
         } else {

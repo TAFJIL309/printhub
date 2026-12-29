@@ -54,7 +54,7 @@ export default function ProductsPage() {
     const qs = new URLSearchParams();
     if (q) qs.set('q', q);
     if (selectedBranchId) qs.set('branchId', selectedBranchId);
-    const res = await fetch(`/api/products?${qs.toString()}`);
+    const res = await fetch(`/api/products?${qs.toString()}`, { cache: 'no-store' });
     const d = await res.json();
     setProducts(d.products || []);
     setCanSeeCost(Boolean(d.canSeeCost));
