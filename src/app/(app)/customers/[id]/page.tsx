@@ -3,22 +3,24 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { ArrowLeft, Download, MessageCircle, Trash2, Wallet } from 'lucide-react';
-import { formatDateTimeIST, formatINR } from '@/lib/format';
+import { ArrowLeft, CalendarClock, Check, Download, MessageCircle, Trash2, Wallet, X } from 'lucide-react';
+import { formatDateIST, formatDateTimeIST, formatINR, todayISOIST } from '@/lib/format';
 import { downloadCsv } from '@/lib/export';
 import { buildStatementPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
 import { DeleteCustomerModal } from '@/components/customers/DeleteCustomerModal';
-import { Badge, Button, Card, PageHeader } from '@/components/ui/primitives';
+import { Badge, Button, Card, Input, PageHeader } from '@/components/ui/primitives';
 
 export default function CustomerProfilePage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { business, toast } = useApp();
+  const { business, refreshSession, toast } = useApp();
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [sharing, setSharing] = useState(false);
+  const [dueDraft, setDueDraft] = useState('');
+  const [savingDue, setSavingDue] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const loadCustomer = () => {
@@ -31,6 +33,8 @@ export default function CustomerProfilePage() {
           throw new Error(String(d?.error || 'Customer not found'));
         }
         setData(d);
+        const cust = d.customer as Record<string, unknown>;
+        setDueDraft(cust.due_date ? String(cust.due_date).slice(0, 10) : '');
       })
       .catch((err) => {
         setLoadError(err instanceof Error ? err.message : 'Unable to load customer ledger');
@@ -44,7 +48,32 @@ export default function CustomerProfilePage() {
 
   if (loading && !data?.customer) return <div className="py-12 text-center text-sm text-ink-subtle">Loading customer ledger...</div>;
   if (loadError || !data?.customer) {
-    return (
+    const savePromiseDate = async (nextDate: string | null) => {
+    setSavingDue(true);
+    try {
+      const res = await fetch('/api/customers', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: String(c.id), dueDate: nextDate || null }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) return toast({ title: resJson.error || 'Could not update promise date', tone: 'error' });
+      const normalized = nextDate ? nextDate.slice(0, 10) : '';
+      setDueDraft(normalized);
+      setData((prev) =>
+        prev ? { ...prev, customer: { ...(prev.customer as Record<string, unknown>), due_date: normalized || null } } : prev
+      );
+      toast({
+        title: normalized ? `Promise Date set: ${formatDateIST(normalized)}` : 'Promise Date cleared',
+        tone: normalized && normalized <= todayISOIST() ? 'success' : 'info',
+      });
+      refreshSession();
+    } finally {
+      setSavingDue(false);
+    }
+  };
+
+  return (
       <div className="py-12 text-center space-y-3">
         <p className="text-sm font-medium text-danger">{loadError || 'Customer not found'}</p>
         <div className="flex items-center justify-center gap-2">
@@ -83,6 +112,31 @@ export default function CustomerProfilePage() {
     }
   };
 
+  const savePromiseDate = async (nextDate: string | null) => {
+    setSavingDue(true);
+    try {
+      const res = await fetch('/api/customers', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: String(c.id), dueDate: nextDate || null }),
+      });
+      const resJson = await res.json();
+      if (!res.ok) return toast({ title: resJson.error || 'Could not update promise date', tone: 'error' });
+      const normalized = nextDate ? nextDate.slice(0, 10) : '';
+      setDueDraft(normalized);
+      setData((prev) =>
+        prev ? { ...prev, customer: { ...(prev.customer as Record<string, unknown>), due_date: normalized || null } } : prev
+      );
+      toast({
+        title: normalized ? `Promise Date set: ${formatDateIST(normalized)}` : 'Promise Date cleared',
+        tone: normalized && normalized <= todayISOIST() ? 'success' : 'info',
+      });
+      refreshSession();
+    } finally {
+      setSavingDue(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -113,11 +167,27 @@ export default function CustomerProfilePage() {
         }
       />
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3.5">
         <Card className="p-4"><div className="text-xs text-ink-subtle">Outstanding Due</div><div className="font-display font-extrabold text-2xl text-danger mt-1">{formatINR(Number(c.outstanding_paise))}</div></Card>
         <Card className="p-4"><div className="text-xs text-ink-subtle">Credit Limit</div><div className="font-display font-extrabold text-2xl text-ink mt-1">{formatINR(Number(c.credit_limit_paise))}</div></Card>
         <Card className="p-4"><div className="text-xs text-ink-subtle">Total Invoices</div><div className="font-display font-extrabold text-2xl text-electric-blue mt-1">{invoices.length}</div></Card>
         <Card className="p-4"><div className="text-xs text-ink-subtle">Loyalty Points</div><div className="font-display font-extrabold text-2xl text-purple mt-1">{Number(c.loyalty_points || 0)}</div></Card>
+        <Card className="p-4 col-span-2 sm:col-span-1 space-y-2">
+          <div className="text-xs text-ink-subtle flex items-center justify-between gap-1">
+            <span className="flex items-center gap-1"><CalendarClock className="h-3.5 w-3.5 text-electric-blue" /> Promise Date</span>
+            {Boolean(c.due_date) && (
+              <button type="button" onClick={() => savePromiseDate(null)} disabled={savingDue} className="text-[10px] hover:text-danger">
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+          <div className="flex gap-1">
+            <Input type="date" value={dueDraft} onChange={(e) => setDueDraft(e.target.value)} className="h-8 text-xs font-mono flex-1" />
+            <Button size="sm" variant="emerald" disabled={savingDue || !dueDraft} onClick={() => savePromiseDate(dueDraft)} className="h-8 px-2">
+              <Check className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        </Card>
       </div>
 
       <Card className="p-0 sm:p-5 overflow-hidden">

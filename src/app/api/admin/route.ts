@@ -7,6 +7,7 @@ import { getDbDir } from '@/lib/db';
 import { getAsyncDb, parseJsonValue } from '@/lib/db/adapter';
 import { createBackupSnapshot, logAudit } from '@/lib/db/transactions';
 import { getBackendStatus } from '@/lib/supabase/status';
+import { syncDueDateNotifications } from '@/lib/autopilot';
 
 export async function GET(req: Request) {
   const auth = await requireAuth();
@@ -26,6 +27,11 @@ export async function GET(req: Request) {
   }
 
   if (section === 'notifications') {
+    try {
+      await syncDueDateNotifications(db, auth.user.businessId, { branchId: auth.user.defaultBranchId });
+    } catch {
+      // Non-blocking
+    }
     const notifications = await db.prepare('SELECT * FROM notifications WHERE business_id = ? ORDER BY created_at DESC LIMIT 60').all(auth.user.businessId);
     const templates = await db.prepare('SELECT * FROM message_templates WHERE business_id = ? ORDER BY code, language').all(auth.user.businessId);
     return NextResponse.json({ notifications, templates, backend: getBackendStatus() });

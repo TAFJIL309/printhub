@@ -7,6 +7,7 @@ import { toPaise } from '@/lib/format';
 import { deleteCustomerSafe } from '@/lib/db/customer-delete';
 import { nextTableCode } from '@/lib/db/sequences';
 import { getErrorMessage, isUuid } from '@/lib/http';
+import { syncDueDateNotifications } from '@/lib/autopilot';
 
 export async function GET(req: Request) {
   const auth = await requirePermission('access_customer_data');
@@ -112,10 +113,23 @@ export async function PATCH(req: Request) {
       .get<Record<string, unknown>>(id, auth.user.businessId);
     if (!existing) return NextResponse.json({ error: 'Customer not found' }, { status: 404 });
 
+    const nextDueDate: string | null =
+      body.dueDate !== undefined
+        ? body.dueDate
+          ? String(body.dueDate).trim().slice(0, 10)
+          : null
+        : existing.due_date
+        ? String(existing.due_date).slice(0, 10)
+        : null;
+
+    if (nextDueDate && !/^\d{4}-\d{2}-\d{2}$/.test(nextDueDate)) {
+      return NextResponse.json({ error: 'Invalid date format (use YYYY-MM-DD).' }, { status: 400 });
+    }
+
     await db
       .prepare(
         `UPDATE customers
-         SET name = ?, mobile = ?, whatsapp = ?, email = ?, address = ?, business_name = ?, gstin = ?, category = ?, credit_limit_paise = ?, notes = ?, updated_at = datetime('now')
+         SET name = ?, mobile = ?, whatsapp = ?, email = ?, address = ?, business_name = ?, gstin = ?, category = ?, credit_limit_paise = ?, due_date = ?, notes = ?, updated_at = datetime('now')
          WHERE id = ? AND business_id = ?`
       )
       .run(
@@ -128,11 +142,25 @@ export async function PATCH(req: Request) {
         body.gstin !== undefined ? (body.gstin ? String(body.gstin) : null) : existing.gstin,
         String(body.category ?? existing.category ?? 'retail'),
         body.creditLimitRupees !== undefined ? toPaise(Number(body.creditLimitRupees)) : Number(existing.credit_limit_paise || 0),
+        nextDueDate,
         body.notes !== undefined ? (body.notes ? String(body.notes) : null) : existing.notes,
         id,
         auth.user.businessId
       );
-    return NextResponse.json({ ok: true });
+
+    let promiseSync = { dueCount: 0, totalDuePaise: 0, insertedOrUpdated: false };
+    if (body.dueDate !== undefined) {
+      try {
+        promiseSync = await syncDueDateNotifications(db, auth.user.businessId, {
+          branchId: auth.user.defaultBranchId,
+          forceRefreshToday: true,
+        });
+      } catch {
+        // Non-blocking notification sync
+      }
+    }
+    const updated = await db.prepare('SELECT * FROM customers WHERE id = ?').get(id);
+    return NextResponse.json({ ok: true, customer: updated, promiseSync });
   } catch (err) {
     return NextResponse.json({ error: getErrorMessage(err) }, { status: 400 });
   }

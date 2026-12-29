@@ -11,6 +11,7 @@ import {
 import { getAsyncDb, isPostgresMode } from '@/lib/db/adapter';
 import { getPgPool } from '@/lib/db/postgres';
 import { checkGoogleAuthEnabled, getBackendStatus } from '@/lib/supabase/status';
+import { syncDueDateNotifications } from '@/lib/autopilot';
 
 export async function GET(req: Request) {
   const jar = await cookies();
@@ -57,6 +58,13 @@ export async function GET(req: Request) {
   let unreadNotifications = 0;
 
   try {
+    try {
+      await syncDueDateNotifications(getAsyncDb(user.workspaceMode), user.businessId, {
+        branchId: user.defaultBranchId,
+      });
+    } catch {
+      // Non-blocking due-date notification sync
+    }
     if (isPostgresMode()) {
       const { rows } = await getPgPool().query<{
         business: unknown;

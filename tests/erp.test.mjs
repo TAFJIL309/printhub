@@ -8,7 +8,7 @@ import test from 'node:test';
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'printhub-erp-test-'));
 process.env.LOCAL_DB_DIR = tmpDir;
 
-const { toPaise, fromPaise, formatINR, calculateFlexQuote, amountInIndianWords } = await import('../src/lib/format.ts');
+const { toPaise, fromPaise, formatINR, calculateFlexQuote, amountInIndianWords, todayISOIST } = await import('../src/lib/format.ts');
 const { getDb } = await import('../src/lib/db/index.ts');
 const { wrapSqliteAsAsync } = await import('../src/lib/db/adapter.ts');
 const { translateSqliteToPostgres } = await import('../src/lib/db/postgres.ts');
@@ -24,6 +24,7 @@ const {
   executeBatchAdvanceOverdue,
   executeFixProductMargin,
   syncAutopilotNotifications,
+  syncDueDateNotifications,
 } = await import('../src/lib/autopilot.ts');
 const { applyMarkupFromCost, applyPercentAdjustment, computeMarginPercent, parsePercentInput } = await import('../src/lib/price-markup.ts');
 const {
@@ -933,4 +934,49 @@ test('Autonomous ERP executes Auto-PO, Margin Fix +20%, Batch Order Advance, Not
   const aiRes = await answerBusinessQuery(db, 'demo-biz-0001', 'Aaj kya smart decision lena chahiye?', true);
   assert.equal(aiRes.languageDetected, 'hinglish');
   assert.ok(Array.isArray(aiRes.actions) && aiRes.actions.length >= 1);
+});
+
+test('syncDueDateNotifications creates and refreshes Aaj Paisa Lena Hai alert for customers due today', async () => {
+  const rawDb = getDb('demo');
+  const db = wrapSqliteAsAsync(rawDb, 'demo');
+  const today = todayISOIST();
+
+  rawDb
+    .prepare(
+      `INSERT OR IGNORE INTO customers (
+        id, business_id, customer_code, name, mobile, outstanding_paise, due_date
+      ) VALUES ('test-cust-due-01', 'demo-biz-0001', 'CUST-DUE-1', 'Ramesh Printers', '9876543210', 250000, ?)`
+    )
+    .run(today);
+
+  const res1 = await syncDueDateNotifications(db, 'demo-biz-0001', { branchId: 'demo-br-barhi', forceRefreshToday: true });
+  assert.ok(res1.dueCount >= 1);
+  assert.ok(res1.totalDuePaise >= 250000);
+  assert.equal(res1.insertedOrUpdated, true);
+
+  const notif1 = rawDb
+    .prepare("SELECT title, message, is_read FROM notifications WHERE business_id = 'demo-biz-0001' AND category = 'payment_due' ORDER BY created_at DESC LIMIT 1")
+    .get();
+  assert.match(notif1.title, /Aaj Paisa Lena Hai/);
+  assert.match(notif1.message, /CUST-DUE-1 Ramesh Printers/);
+  assert.equal(notif1.is_read, 0);
+
+  // Add second due customer today -> updates summary notification rather than duplicating rows
+  rawDb
+    .prepare(
+      `INSERT OR IGNORE INTO customers (
+        id, business_id, customer_code, name, mobile, outstanding_paise, due_date
+      ) VALUES ('test-cust-due-02', 'demo-biz-0001', 'CUST-DUE-2', 'Sita Traders', '9876500000', 120000, ?)`
+    )
+    .run(today);
+
+  const res2 = await syncDueDateNotifications(db, 'demo-biz-0001', { branchId: 'demo-br-barhi', forceRefreshToday: true });
+  assert.ok(res2.dueCount >= 2);
+  assert.ok(res2.totalDuePaise >= 370000);
+  assert.equal(res2.insertedOrUpdated, true);
+
+  const countRows = rawDb
+    .prepare("SELECT COUNT(*) AS cnt FROM notifications WHERE business_id = 'demo-biz-0001' AND category = 'payment_due' AND date(created_at) = date(?)")
+    .get(today);
+  assert.equal(countRows.cnt, 1);
 });

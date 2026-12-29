@@ -40,6 +40,7 @@ interface DashboardPgPayload {
   best_sellers: Array<{ item_name: string; item_type: string; qty: number; rev_paise: number }>;
   recent_bills: Array<Record<string, unknown>>;
   delivery_queue: Array<Record<string, unknown>>;
+  due_promises: Array<Record<string, unknown>>;
 }
 
 export async function GET(req: Request) {
@@ -168,6 +169,12 @@ export async function GET(req: Request) {
           FROM print_orders po JOIN customers c ON c.id = po.customer_id
           WHERE po.business_id = $5 AND po.status NOT IN ('delivered','cancelled','returned') ${brPoSql}
           ORDER BY po.delivery_date ASC LIMIT 6
+        ) r), '[]'::json),
+        'due_promises', COALESCE((SELECT json_agg(row_to_json(r)) FROM (
+          SELECT id, customer_code, name, mobile, outstanding_paise, due_date::text AS due_date
+          FROM customers
+          WHERE business_id = $5 AND deleted_at IS NULL AND outstanding_paise > 0 AND due_date IS NOT NULL
+          ORDER BY due_date ASC, outstanding_paise DESC LIMIT 12
         ) r), '[]'::json)
       ) AS payload`,
       params
@@ -250,6 +257,7 @@ export async function GET(req: Request) {
         lowStockRows: p.low_stock,
         recentBills: p.recent_bills,
         deliveryQueue: p.delivery_queue,
+        duePromises: p.due_promises || [],
       },
       { headers: { 'Cache-Control': 'private, no-store' } }
     );
@@ -289,6 +297,7 @@ export async function GET(req: Request) {
     bestSellers,
     recentBills,
     deliveryQueue,
+    duePromises,
   ] = await Promise.all([
     db
       .prepare(
@@ -429,6 +438,14 @@ export async function GET(req: Request) {
          ORDER BY po.delivery_date ASC LIMIT 6`
       )
       .all(...(branchId ? [bizId, branchId] : [bizId])),
+    db
+      .prepare(
+        `SELECT id, customer_code, name, mobile, outstanding_paise, due_date
+         FROM customers
+         WHERE business_id = ? AND deleted_at IS NULL AND outstanding_paise > 0 AND due_date IS NOT NULL
+         ORDER BY due_date ASC, outstanding_paise DESC LIMIT 12`
+      )
+      .all(bizId),
   ]);
 
   const salesByDay = new Map<string, number>();
@@ -515,5 +532,6 @@ export async function GET(req: Request) {
     lowStockRows,
     recentBills,
     deliveryQueue,
+    duePromises,
   });
 }

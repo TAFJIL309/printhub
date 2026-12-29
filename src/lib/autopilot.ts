@@ -119,19 +119,25 @@ export async function analyzeShopAutopilot(
       .all<Record<string, unknown>>(businessId),
     db
       .prepare(
-        `SELECT id, name, mobile, outstanding_paise, credit_limit_paise
+        `SELECT id, customer_code, name, mobile, outstanding_paise, credit_limit_paise, due_date
          FROM customers
-         WHERE business_id = ? AND deleted_at IS NULL AND is_walkin = 0 AND outstanding_paise > 0
-         ORDER BY outstanding_paise DESC
+         WHERE business_id = ? AND deleted_at IS NULL AND outstanding_paise > 0
+         ORDER BY
+           CASE WHEN due_date IS NOT NULL AND date(due_date) <= date(?) THEN 0 ELSE 1 END ASC,
+           CASE WHEN due_date IS NOT NULL THEN 0 ELSE 1 END ASC,
+           due_date ASC,
+           outstanding_paise DESC
          LIMIT 10`
       )
       .all<{
         id: string;
+        customer_code: string;
         name: string;
         mobile: string | null;
         outstanding_paise: number;
         credit_limit_paise: number;
-      }>(businessId),
+        due_date: string | null;
+      }>(businessId, today),
     db
       .prepare(
         `SELECT id, name, selling_price_paise, cost_price_paise
@@ -323,6 +329,14 @@ export async function analyzeShopAutopilot(
         const dueNum = Number(c.outstanding_paise || 0);
         const limitNum = Number(c.credit_limit_paise || 0);
         const dueStr = formatINR(dueNum);
+        const pDate = c.due_date ? String(c.due_date).slice(0, 10) : '';
+        const promiseTag = pDate
+          ? pDate === today
+            ? ' · 📅 Aaj Lena Hai!'
+            : pDate < today
+            ? ` · 📅 Overdue (${pDate})`
+            : ` · Due ${pDate}`
+          : '';
         const overLimit = limitNum > 0 && dueNum >= limitNum;
         const nearLimit = !overLimit && limitNum > 0 && dueNum >= limitNum * 0.85;
         const limitTag = overLimit
@@ -330,12 +344,12 @@ export async function analyzeShopAutopilot(
           : nearLimit
           ? ` (85%+ of ${formatINR(limitNum)} limit)`
           : '';
-        const waMsg = `Namaste ${c.name} ji, ${shopName} se polite reminder hai: aapka ${dueStr} balance baki hai. Kripya suvidha anusar payment clear karne ki kripa karein. Dhanyavaad!`;
+        const waMsg = `Namaste ${c.name} ji, ${shopName} se polite reminder hai: aapka ${dueStr} balance baki hai${pDate ? ` (due date: ${pDate})` : ''}. Kripya suvidha anusar payment clear karne ki kripa karein. Dhanyavaad!`;
         const waUrl = buildWhatsappUrl(c.mobile, waMsg);
         return {
           id: c.id,
-          label: `${c.name}${limitTag}`,
-          detail: c.mobile ? `Mob: ${c.mobile}` : 'No mobile number',
+          label: `${c.customer_code} · ${c.name}${limitTag}`,
+          detail: `${c.mobile ? `Mob: ${c.mobile}` : 'No mobile'}${promiseTag}`,
           amountLabel: `${dueStr} Due`,
           actionType: waUrl ? 'whatsapp_reminder' : 'open_link',
           actionLabel: waUrl ? 'WhatsApp Reminder' : 'Receive Payment',
@@ -802,6 +816,78 @@ export async function executeFixProductMargin(
   return { name: prod.name, newSellPaise };
 }
 
+/** Sync customer payment promise dates due today or overdue into Notifications (smart summary, auto-refreshed on edit). */
+export async function syncDueDateNotifications(
+  db: AsyncDb,
+  businessId: string,
+  opts?: { branchId?: string | null; forceRefreshToday?: boolean }
+): Promise<{ dueCount: number; totalDuePaise: number; insertedOrUpdated: boolean }> {
+  const today = todayISOIST();
+  const dueRows = await db
+    .prepare(
+      `SELECT id, customer_code, name, mobile, outstanding_paise, due_date
+       FROM customers
+       WHERE business_id = ? AND deleted_at IS NULL AND outstanding_paise > 0
+         AND due_date IS NOT NULL AND date(due_date) <= date(?)
+       ORDER BY due_date ASC, outstanding_paise DESC`
+    )
+    .all<{
+      id: string;
+      customer_code: string;
+      name: string;
+      mobile: string | null;
+      outstanding_paise: number;
+      due_date: string;
+    }>(businessId, today);
+
+  if (dueRows.length === 0) {
+    return { dueCount: 0, totalDuePaise: 0, insertedOrUpdated: false };
+  }
+
+  const totalDuePaise = dueRows.reduce((s, r) => s + Number(r.outstanding_paise || 0), 0);
+  const title = `Aaj Paisa Lena Hai (${dueRows.length} Customer${dueRows.length === 1 ? '' : 's'} · ${formatINR(totalDuePaise)})`;
+  const listSummary = dueRows
+    .slice(0, 6)
+    .map((r) => {
+      const pDate = String(r.due_date || '').slice(0, 10);
+      const tag = pDate < today ? `Overdue ${pDate}` : 'Today';
+      return `${r.customer_code} ${r.name}: ${formatINR(Number(r.outstanding_paise))} (${tag})`;
+    })
+    .join(' · ');
+  const message =
+    dueRows.length > 6
+      ? `${listSummary} · +${dueRows.length - 6} more`
+      : listSummary;
+
+  const existing = await db
+    .prepare(
+      "SELECT id, title, message FROM notifications WHERE business_id = ? AND category = 'payment_due' AND date(created_at) = date(?) ORDER BY created_at DESC LIMIT 1"
+    )
+    .get<{ id: string; title: string; message: string }>(businessId, today);
+
+  if (existing) {
+    if (!opts?.forceRefreshToday && existing.title === title && existing.message === message) {
+      return { dueCount: dueRows.length, totalDuePaise, insertedOrUpdated: false };
+    }
+    if (existing.title !== title || existing.message !== message) {
+      await db
+        .prepare('UPDATE notifications SET title = ?, message = ?, is_read = 0 WHERE id = ?')
+        .run(title, message, existing.id);
+      return { dueCount: dueRows.length, totalDuePaise, insertedOrUpdated: true };
+    }
+    return { dueCount: dueRows.length, totalDuePaise, insertedOrUpdated: false };
+  }
+
+  await db
+    .prepare(
+      `INSERT INTO notifications (id, business_id, branch_id, category, title, message, severity, link_url, is_read)
+       VALUES (?, ?, ?, 'payment_due', ?, ?, 'warning', '/khata', 0)`
+    )
+    .run(crypto.randomUUID(), businessId, opts?.branchId ?? null, title, message);
+
+  return { dueCount: dueRows.length, totalDuePaise, insertedOrUpdated: true };
+}
+
 /** Sync live Autopilot decisions into unread Notifications (deduplicated per title per day). */
 export async function syncAutopilotNotifications(
   db: AsyncDb,
@@ -809,14 +895,17 @@ export async function syncAutopilotNotifications(
   branchId: string | null,
   shopName = 'PRINT HUB'
 ): Promise<{ inserted: number; totalDecisions: number }> {
-  const report = await analyzeShopAutopilot(db, businessId, shopName);
+  const [report, dueSync] = await Promise.all([
+    analyzeShopAutopilot(db, businessId, shopName),
+    syncDueDateNotifications(db, businessId, { branchId }),
+  ]);
   const today = todayISOIST();
   const existingToday = await db
     .prepare('SELECT title FROM notifications WHERE business_id = ? AND date(created_at) = date(?)')
     .all<{ title: string }>(businessId, today);
   const seenTitles = new Set(existingToday.map((r) => String(r.title)));
 
-  let inserted = 0;
+  let inserted = dueSync.insertedOrUpdated ? 1 : 0;
   const linkByCat: Record<AutopilotCategory, string> = {
     unbilled_ready: '/orders',
     overdue_order: '/orders',

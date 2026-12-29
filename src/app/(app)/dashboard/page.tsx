@@ -12,6 +12,7 @@ import {
   Boxes,
   Calculator,
   CalendarCheck,
+  CalendarClock,
   CheckCircle2,
   ChevronRight,
   ClipboardList,
@@ -19,6 +20,7 @@ import {
   Eye,
   FileText,
   Landmark,
+  MessageCircle,
   MessageSquareText,
   Package,
   PackagePlus,
@@ -52,7 +54,7 @@ import {
   YAxis,
 } from 'recharts';
 import { useApp } from '@/components/providers/AppProvider';
-import { formatDateIST, formatINR, getGreetingIST } from '@/lib/format';
+import { formatDateIST, formatINR, getGreetingIST, todayISOIST } from '@/lib/format';
 import { t } from '@/lib/i18n';
 import { SmartAutopilotPanel } from '@/components/common/SmartAutopilotPanel';
 import { Badge, Button, Card, Modal, Skeleton } from '@/components/ui/primitives';
@@ -246,6 +248,13 @@ export default function DashboardPage() {
   const recentBills = (data?.recentBills as Array<Record<string, unknown>>) || [];
   const deliveryQueue = (data?.deliveryQueue as Array<Record<string, unknown>>) || [];
   const lowStockRows = (data?.lowStockRows as Array<Record<string, unknown>>) || [];
+  const duePromises = (data?.duePromises as Array<Record<string, unknown>>) || [];
+  const todayIso = todayISOIST();
+  const dueTodayOrOverdue = duePromises.filter((dp) => {
+    const dtStr = dp.due_date ? String(dp.due_date).slice(0, 10) : '';
+    return Boolean(dtStr) && dtStr <= todayIso;
+  });
+  const dueTodayTotalPaise = dueTodayOrOverdue.reduce((s, dp) => s + Number(dp.outstanding_paise || 0), 0);
   const dailyTrend = charts.dailyTrend || [];
   const bestSellers = charts.bestSellers || [];
   const paymentDist = charts.paymentDist || [];
@@ -400,6 +409,117 @@ export default function DashboardPage() {
         compact
         onOrderUpdated={() => setReloadTick((n) => n + 1)}
       />
+
+      {/* 2C. Customer Payment Promise Alerts (Aaj Kis-Kis Se Paisa Lena Hai) */}
+      <Card
+        className={`p-4 space-y-3 border ${
+          dueTodayOrOverdue.length > 0
+            ? 'border-amber-500/45 bg-amber-500/[0.06]'
+            : 'border-surface-border bg-surface-card'
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
+                dueTodayOrOverdue.length > 0
+                  ? 'bg-red-500/15 text-danger'
+                  : 'bg-electric-blue/15 text-electric-blue'
+              }`}
+            >
+              <CalendarClock className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="font-display font-bold text-sm text-ink">
+                  Aaj Kis-Kis Se Paisa Lena Hai (Payment Promises)
+                </h3>
+                {dueTodayOrOverdue.length > 0 ? (
+                  <Badge tone="red">
+                    {dueTodayOrOverdue.length} Due Today · {formatINR(dueTodayTotalPaise)}
+                  </Badge>
+                ) : (
+                  <Badge tone="slate">{duePromises.length} Scheduled</Badge>
+                )}
+              </div>
+              <p className="text-[11.5px] text-ink-subtle truncate">
+                {dueTodayOrOverdue.length > 0
+                  ? 'In customers ne aaj ya isse pehle paisa dene ki date di thi — turant follow-up karein.'
+                  : duePromises.length > 0
+                  ? 'Aage ki promise dates scheduled hain; Khata se date update kar sakte hain.'
+                  : 'Khata me har customer ID par Promise Date set karein — aaj lene wale dues yahan aur Bell me dikhenge.'}
+              </p>
+            </div>
+          </div>
+          <Link href="/khata">
+            <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs shrink-0">
+              Khata Dates <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          </Link>
+        </div>
+
+        {duePromises.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
+            {duePromises.slice(0, 6).map((dp) => {
+              const pDate = String(dp.due_date || '').slice(0, 10);
+              const isToday = pDate === todayIso;
+              const isOverdue = Boolean(pDate) && pDate < todayIso;
+              const digits = String(dp.mobile || '').replace(/\D/g, '').slice(-10);
+              const waHref =
+                digits.length === 10
+                  ? `https://wa.me/91${digits}?text=${encodeURIComponent(
+                      `Namaste ${String(dp.name)} ji, PRINT HUB se reminder hai: aapka ${formatINR(
+                        Number(dp.outstanding_paise || 0)
+                      )} payment (${formatDateIST(pDate)}) due hai. Kripya jama karne ki kripa karein. Dhanyavaad!`
+                    )}`
+                  : '';
+
+              return (
+                <div
+                  key={String(dp.id)}
+                  className={`rounded-xl bg-surface-card border px-3 py-2.5 flex items-center justify-between gap-2 text-xs ${
+                    isToday || isOverdue ? 'border-amber-500/40' : 'border-surface-border'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Badge tone="blue" className="font-mono text-[10px]">
+                        {String(dp.customer_code || 'CUST')}
+                      </Badge>
+                      <Badge tone={isOverdue || isToday ? 'red' : 'cyan'}>
+                        {isToday ? 'Aaj Lena Hai' : isOverdue ? `Overdue ${formatDateIST(pDate)}` : formatDateIST(pDate)}
+                      </Badge>
+                    </div>
+                    <Link
+                      href={`/customers/${dp.id}`}
+                      className="font-bold text-ink hover:text-electric-blue truncate block mt-1"
+                    >
+                      {String(dp.name)}
+                    </Link>
+                    <div className="font-mono font-bold text-danger text-[12px]">
+                      {formatINR(Number(dp.outstanding_paise || 0))}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1 shrink-0">
+                    <Link href={`/payments/receive?customerId=${dp.id}`}>
+                      <Button size="sm" variant="emerald" className="h-6 px-2 text-[10.5px] w-full">
+                        Collect
+                      </Button>
+                    </Link>
+                    {waHref && (
+                      <a href={waHref} target="_blank" rel="noopener noreferrer">
+                        <Button size="sm" variant="outline" className="h-6 px-2 text-[10.5px] w-full">
+                          <MessageCircle className="h-3 w-3 text-emerald-600" /> Remind
+                        </Button>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
 
       {/* 3. Key Ledger Totals */}
       {loading && !data ? (
