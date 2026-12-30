@@ -42,7 +42,6 @@ import { buildOrderPdfBlob, sharePdfOnWhatsApp } from '@/lib/whatsapp-share';
 import { useApp } from '@/components/providers/AppProvider';
 import { QrCodeImage } from '@/components/common/QrCodeCanvas';
 import { PrintQualityPicker } from '@/components/common/PrintQualityPicker';
-import { SmartAutopilotPanel } from '@/components/common/SmartAutopilotPanel';
 import { Badge, Button, Card, Input, Label, Modal, NumericInput, PageHeader, Select, Textarea } from '@/components/ui/primitives';
 
 interface CustomerRow {
@@ -89,7 +88,7 @@ export default function PrintOrdersPage() {
   const { branches, toast } = useApp();
   const today = todayISOIST();
 
-  const [activeTab, setActiveTab] = useState<'orders' | 'studio'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'studio'>('studio');
   const [orders, setOrders] = useState<Array<Record<string, unknown>>>([]);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [services, setServices] = useState<ServiceRow[]>([]);
@@ -186,7 +185,6 @@ export default function PrintOrdersPage() {
   const [deleteOrderTarget, setDeleteOrderTarget] = useState<Record<string, unknown> | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [pendingConvertId, setPendingConvertId] = useState<string | null>(null);
-  const [autopilotTick, setAutopilotTick] = useState(0);
 
   const handleDeleteOrder = async () => {
     if (!deleteOrderTarget) return;
@@ -196,7 +194,6 @@ export default function PrintOrdersPage() {
     toast({ title: `Order ${String(deleteOrderTarget.order_number || '')} deleted!`, tone: 'success' });
     setDeleteOrderTarget(null);
     loadOrders();
-    setAutopilotTick((t) => t + 1);
   };
 
   const loadOrders = useCallback(() => {
@@ -231,7 +228,6 @@ export default function PrintOrdersPage() {
 
     if (typeof window !== 'undefined') {
       const qs = new URLSearchParams(window.location.search);
-      if (qs.get('tab') === 'studio' || qs.get('new') === '1') setActiveTab('studio');
       const convId = qs.get('convert');
       if (convId) setPendingConvertId(convId);
       const flt = qs.get('filter');
@@ -239,6 +235,11 @@ export default function PrintOrdersPage() {
         setQuickStrip(flt);
       } else if (flt === 'urgent') {
         setQuickStrip('active');
+      }
+      if (qs.get('tab') === 'studio' || qs.get('new') === '1') {
+        setActiveTab('studio');
+      } else if (qs.get('tab') === 'orders' || convId || flt) {
+        setActiveTab('orders');
       }
       const w = Number(qs.get('w'));
       const h = Number(qs.get('h'));
@@ -772,7 +773,6 @@ export default function PrintOrdersPage() {
       resetStudioForm();
       loadOrders();
       loadCustomers();
-      setAutopilotTick((t) => t + 1);
       setActiveTab('orders');
     } catch {
       toast({ title: 'Network error while saving order.', tone: 'error' });
@@ -790,7 +790,6 @@ export default function PrintOrdersPage() {
     });
     if (res.ok) {
       toast({ title: `Status updated to ${newStatus.replace(/_/g, ' ')}`, tone: 'info' });
-      setAutopilotTick((t) => t + 1);
     }
   };
 
@@ -848,7 +847,6 @@ export default function PrintOrdersPage() {
       });
       setConvertTarget(null);
       loadOrders();
-      setAutopilotTick((t) => t + 1);
       const targetInvoiceRef = d.saleId || d.invoiceId;
       if (targetInvoiceRef) router.push(`/invoices/${targetInvoiceRef}`);
     } finally {
@@ -901,75 +899,6 @@ export default function PrintOrdersPage() {
           </div>
         }
       />
-
-      {/* #7 — Today / Overdue / Active / Balance Summary Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <button
-          type="button"
-          onClick={() => { setActiveTab('orders'); setQuickStrip((p) => (p === 'today' ? '' : 'today')); }}
-          className={`text-left p-3.5 rounded-2xl border transition-all ${
-            quickStrip === 'today'
-              ? 'bg-cyan-500/15 border-cyan-500/60 shadow-sm'
-              : 'bg-surface-card border-surface-border hover:border-cyan-500/40'
-          }`}
-        >
-          <div className="flex items-center justify-between text-[11px] font-semibold text-ink-subtle">
-            <span>Aaj Ki Delivery</span>
-            <CalendarClock className="h-4 w-4 text-cyan" />
-          </div>
-          <div className="font-display font-extrabold text-2xl text-ink mt-1">{stripCounts.todayCnt}</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => { setActiveTab('orders'); setQuickStrip((p) => (p === 'overdue' ? '' : 'overdue')); }}
-          className={`text-left p-3.5 rounded-2xl border transition-all ${
-            quickStrip === 'overdue'
-              ? 'bg-red-500/15 border-red-500/60 shadow-sm'
-              : 'bg-surface-card border-surface-border hover:border-red-500/40'
-          }`}
-        >
-          <div className="flex items-center justify-between text-[11px] font-semibold text-ink-subtle">
-            <span>Overdue Orders</span>
-            <AlertTriangle className="h-4 w-4 text-danger" />
-          </div>
-          <div className="font-display font-extrabold text-2xl text-danger mt-1">{stripCounts.overdueCnt}</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => { setActiveTab('orders'); setQuickStrip((p) => (p === 'active' ? '' : 'active')); }}
-          className={`text-left p-3.5 rounded-2xl border transition-all ${
-            quickStrip === 'active'
-              ? 'bg-electric-blue/15 border-electric-blue/60 shadow-sm'
-              : 'bg-surface-card border-surface-border hover:border-electric-blue/40'
-          }`}
-        >
-          <div className="flex items-center justify-between text-[11px] font-semibold text-ink-subtle">
-            <span>Active Orders</span>
-            <ClipboardList className="h-4 w-4 text-electric-blue" />
-          </div>
-          <div className="font-display font-extrabold text-2xl text-electric-blue mt-1">{stripCounts.activeCnt}</div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => { setActiveTab('orders'); setQuickStrip((p) => (p === 'balance' ? '' : 'balance')); }}
-          className={`text-left p-3.5 rounded-2xl border transition-all ${
-            quickStrip === 'balance'
-              ? 'bg-emerald-500/15 border-emerald-500/60 shadow-sm'
-              : 'bg-surface-card border-surface-border hover:border-emerald-500/40'
-          }`}
-        >
-          <div className="flex items-center justify-between text-[11px] font-semibold text-ink-subtle">
-            <span>Balance Baki</span>
-            <Wallet className="h-4 w-4 text-emerald-green" />
-          </div>
-          <div className="font-display font-extrabold text-xl text-emerald-700 dark:text-emerald-300 mt-1 font-mono">
-            {formatINR(stripCounts.balancePaise)}
-          </div>
-        </button>
-      </div>
 
       {/* Unified 2-Tab Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1701,18 +1630,74 @@ export default function PrintOrdersPage() {
         </div>
       ) : (
         <>
-          <SmartAutopilotPanel
-            compact
-            refreshTrigger={autopilotTick}
-            onConvertOrderId={(oid) => {
-              const found = orders.find((x) => String(x.id) === oid);
-              if (found) openConvertModal(found);
-            }}
-            onOrderUpdated={() => {
-              loadOrders();
-              setAutopilotTick((t) => t + 1);
-            }}
-          />
+          {/* Today / Overdue / Active / Balance Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <button
+              type="button"
+              onClick={() => setQuickStrip((p) => (p === 'today' ? '' : 'today'))}
+              className={`text-left p-3.5 rounded-2xl border transition-all ${
+                quickStrip === 'today'
+                  ? 'bg-cyan-500/15 border-cyan-500/60 shadow-sm'
+                  : 'bg-surface-card border-surface-border hover:border-cyan-500/40'
+              }`}
+            >
+              <div className="flex items-center justify-between text-[11px] font-semibold text-ink-subtle">
+                <span>Aaj Ki Delivery</span>
+                <CalendarClock className="h-4 w-4 text-cyan" />
+              </div>
+              <div className="font-display font-extrabold text-2xl text-ink mt-1">{stripCounts.todayCnt}</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQuickStrip((p) => (p === 'overdue' ? '' : 'overdue'))}
+              className={`text-left p-3.5 rounded-2xl border transition-all ${
+                quickStrip === 'overdue'
+                  ? 'bg-red-500/15 border-red-500/60 shadow-sm'
+                  : 'bg-surface-card border-surface-border hover:border-red-500/40'
+              }`}
+            >
+              <div className="flex items-center justify-between text-[11px] font-semibold text-ink-subtle">
+                <span>Overdue Orders</span>
+                <AlertTriangle className="h-4 w-4 text-danger" />
+              </div>
+              <div className="font-display font-extrabold text-2xl text-danger mt-1">{stripCounts.overdueCnt}</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQuickStrip((p) => (p === 'active' ? '' : 'active'))}
+              className={`text-left p-3.5 rounded-2xl border transition-all ${
+                quickStrip === 'active'
+                  ? 'bg-electric-blue/15 border-electric-blue/60 shadow-sm'
+                  : 'bg-surface-card border-surface-border hover:border-electric-blue/40'
+              }`}
+            >
+              <div className="flex items-center justify-between text-[11px] font-semibold text-ink-subtle">
+                <span>Active Orders</span>
+                <ClipboardList className="h-4 w-4 text-electric-blue" />
+              </div>
+              <div className="font-display font-extrabold text-2xl text-electric-blue mt-1">{stripCounts.activeCnt}</div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setQuickStrip((p) => (p === 'balance' ? '' : 'balance'))}
+              className={`text-left p-3.5 rounded-2xl border transition-all ${
+                quickStrip === 'balance'
+                  ? 'bg-emerald-500/15 border-emerald-500/60 shadow-sm'
+                  : 'bg-surface-card border-surface-border hover:border-emerald-500/40'
+              }`}
+            >
+              <div className="flex items-center justify-between text-[11px] font-semibold text-ink-subtle">
+                <span>Balance Baki</span>
+                <Wallet className="h-4 w-4 text-emerald-green" />
+              </div>
+              <div className="font-display font-extrabold text-xl text-emerald-700 dark:text-emerald-300 mt-1 font-mono">
+                {formatINR(stripCounts.balancePaise)}
+              </div>
+            </button>
+          </div>
 
           <Card className="p-3.5 flex flex-col sm:flex-row gap-2.5">
             <div className="relative flex-1">

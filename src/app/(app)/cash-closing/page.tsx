@@ -94,8 +94,8 @@ export default function CashClosingPage() {
               {variance !== 0 && (
                 <div className="text-[11px] font-normal opacity-90">
                   {variance < 0
-                    ? 'Autopilot Check: Koi cash expense, withdrawal ya return entry chhoot gayi ho sakti hai.'
-                    : 'Autopilot Check: Extra cash mila — check karein koi invoice payment ya udhaar receipt cash me record karna baaki ho.'}
+                    ? 'Note: Koi cash expense, withdrawal ya return entry chhoot gayi ho sakti hai.'
+                    : 'Note: Extra cash mila — check karein koi invoice payment ya udhaar receipt cash me record karna baaki ho.'}
                 </div>
               )}
             </div>

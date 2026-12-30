@@ -56,7 +56,6 @@ import {
 import { useApp } from '@/components/providers/AppProvider';
 import { formatDateIST, formatINR, getGreetingIST, todayISOIST } from '@/lib/format';
 import { t } from '@/lib/i18n';
-import { SmartAutopilotPanel } from '@/components/common/SmartAutopilotPanel';
 import { Badge, Button, Card, Modal, Skeleton } from '@/components/ui/primitives';
 
 const RANGES = [
@@ -404,13 +403,7 @@ export default function DashboardPage() {
         </Link>
       </div>
 
-      {/* 2B. Smart Autopilot Decisions (1-Click Recommended Business Actions) */}
-      <SmartAutopilotPanel
-        compact
-        onOrderUpdated={() => setReloadTick((n) => n + 1)}
-      />
-
-      {/* 2C. Customer Payment Promise Alerts (Aaj Kis-Kis Se Paisa Lena Hai) */}
+      {/* 2B. Customer Payment Promise Alerts (Aaj Kis-Kis Se Paisa Lena Hai) */}
       <Card
         className={`p-4 space-y-3 border ${
           dueTodayOrOverdue.length > 0

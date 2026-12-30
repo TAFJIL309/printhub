@@ -102,8 +102,8 @@ export default function PurchaseOrdersPage() {
   return (
     <div className="space-y-4">
       <PageHeader
-        title="Smart Purchase Orders"
-        subtitle="Autopilot low-stock reorder suggestions + 1-click supplier Purchase Orders"
+        title="Purchase Orders"
+        subtitle="Low-stock reorder suggestions + 1-click supplier Purchase Orders"
         actions={
           <div className="flex flex-wrap gap-2">
             {lowItems.some((it) => it.productId) && (
@@ -124,7 +124,7 @@ export default function PurchaseOrdersPage() {
             <div>
               <div className="text-xs font-bold text-ink flex items-center gap-1.5">
                 <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                Autopilot Reorder Recommendations ({lowItems.length})
+                Low-Stock Reorder Suggestions ({lowItems.length})
               </div>
               <p className="text-[11px] text-ink-subtle">
                 Minimum stock se kam items detected · Est. restock budget:{' '}
